@@ -1,0 +1,233 @@
+use std::io;
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
+use std::ptr::null_mut;
+
+use windows_sys::Win32::Foundation::{
+    ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS, GetLastError, HWND, POINT, RECT,
+    SetLastError,
+};
+use windows_sys::Win32::Graphics::Gdi::{
+    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+};
+use windows_sys::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_O,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GWL_EXSTYLE, GetWindowLongPtrW, SPI_GETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+    SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW,
+    USER_DEFAULT_SCREEN_DPI, WS_EX_TRANSPARENT,
+};
+use windows_sys::core::{PCWSTR, w};
+
+fn input_style(style: u32, click_through: bool) -> u32 {
+    if click_through {
+        style | WS_EX_TRANSPARENT
+    } else {
+        style & !WS_EX_TRANSPARENT
+    }
+}
+
+// Both GetWindowLongPtrW and SetWindowLongPtrW can return a valid zero style.
+fn check_style(value: u32) -> Result<u32, String> {
+    if value == 0 {
+        let error = unsafe { GetLastError() };
+        if error != ERROR_SUCCESS {
+            return Err(io::Error::from_raw_os_error(error as i32).to_string());
+        }
+    }
+    Ok(value)
+}
+
+/// Change only click-through on the existing layered overlay, on its UI thread.
+#[allow(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "HWND is an opaque Win32 handle"
+)]
+pub fn apply_input(hwnd: HWND, click_through: bool) -> Result<(), String> {
+    let style = unsafe {
+        SetLastError(ERROR_SUCCESS);
+        check_style(GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32)?
+    };
+    let next = input_style(style, click_through);
+    if style == next {
+        return Ok(());
+    }
+    unsafe {
+        SetLastError(ERROR_SUCCESS);
+        check_style(SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next as _) as u32)?;
+        let flags = SWP_FRAMECHANGED | SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER;
+        if SetWindowPos(hwnd, null_mut(), 0, 0, 0, 0, flags) == 0 {
+            return Err(io::Error::last_os_error().to_string());
+        }
+    }
+    Ok(())
+}
+
+pub const HOTKEY_ID: i32 = 0x4D4F;
+const HOTKEY_MODIFIERS: u32 = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+
+/// Bind Ctrl+Alt+O to this window. Its WM_HOTKEY handler controls visibility.
+#[allow(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "HWND is an opaque Win32 handle"
+)]
+pub fn register_hotkey(hwnd: HWND) -> Result<(), String> {
+    // A null HWND would register the hotkey on the calling thread instead.
+    if hwnd.is_null() {
+        return Err("RegisterHotKey: missing overlay window".into());
+    }
+    if unsafe { RegisterHotKey(hwnd, HOTKEY_ID, HOTKEY_MODIFIERS, VK_O.into()) } == 0 {
+        return Err(format!("Ctrl+Alt+O: {}", io::Error::last_os_error()));
+    }
+    Ok(())
+}
+
+#[allow(
+    clippy::not_unsafe_ptr_arg_deref,
+    reason = "HWND is an opaque Win32 handle"
+)]
+pub fn unregister_hotkey(hwnd: HWND) {
+    if !hwnd.is_null() {
+        unsafe { UnregisterHotKey(hwnd, HOTKEY_ID) };
+    }
+}
+
+fn work_area(anchor: POINT) -> RECT {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let monitor = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
+        if !monitor.is_null() && GetMonitorInfoW(monitor, &mut info) != 0 {
+            return info.rcWork;
+        }
+        // The selected monitor may have disappeared between the two calls.
+        let mut primary = RECT::default();
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut primary).cast(), 0);
+        primary
+    }
+}
+
+fn margin_pixels(margin: i32, dpi: u32) -> i32 {
+    let base = i64::from(USER_DEFAULT_SCREEN_DPI);
+    let dpi = if dpi == 0 { base } else { i64::from(dpi) };
+    let px = (i64::from(margin.max(0)) * dpi + base / 2) / base;
+    px.min(i64::from(i32::MAX)) as i32
+}
+
+fn fit(area: RECT, corner: &str, pad: i32, saved: POINT, width: i32, height: i32) -> (i32, i32) {
+    let left = area.left;
+    let top = area.top;
+    let right = area.right.saturating_sub(width.max(1)).max(left);
+    let bottom = area.bottom.saturating_sub(height.max(1)).max(top);
+    let (x, y) = match corner {
+        "free" => (saved.x, saved.y),
+        "tr" => (right.saturating_sub(pad), top.saturating_add(pad)),
+        "bl" => (left.saturating_add(pad), bottom.saturating_sub(pad)),
+        "br" => (right.saturating_sub(pad), bottom.saturating_sub(pad)),
+        _ => (left.saturating_add(pad), top.saturating_add(pad)),
+    };
+    (x.clamp(left, right), y.clamp(top, bottom))
+}
+
+/// All coordinates and sizes are physical pixels except the corner margin in DIP.
+pub fn place(
+    corner: &str,
+    margin: i32,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    dpi: u32,
+) -> (i32, i32) {
+    let saved = POINT { x, y };
+    // The primary monitor contains the virtual desktop origin.
+    let anchor = if corner == "free" {
+        saved
+    } else {
+        POINT::default()
+    };
+    fit(
+        work_area(anchor),
+        corner,
+        margin_pixels(margin, dpi),
+        saved,
+        width,
+        height,
+    )
+}
+
+const RUN_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
+const RUN_VALUE: PCWSTR = w!("MusicSkinOverlay");
+const RUN_COMMAND_LIMIT: usize = 260;
+
+fn quoted_command(exe: &Path) -> Result<Vec<u16>, String> {
+    let mut command = vec![b'"' as u16];
+    command.extend(exe.as_os_str().encode_wide());
+    command.push(b'"' as u16);
+    if command.len() > RUN_COMMAND_LIMIT {
+        return Err("Run command exceeds 260 UTF-16 code units".into());
+    }
+    command.push(0);
+    Ok(command)
+}
+
+fn startup_command() -> Result<Vec<u16>, String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    quoted_command(&exe)
+}
+
+/// Read-only. A stale path or a command with extra arguments is not a match.
+pub fn startup_enabled() -> bool {
+    let Ok(expected) = startup_command() else {
+        return false;
+    };
+    let mut stored = vec![0u16; expected.len()];
+    let bytes = size_of_val(stored.as_slice()) as u32;
+    let mut size = bytes;
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            RUN_VALUE,
+            RRF_RT_REG_SZ,
+            null_mut(),
+            stored.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    status == ERROR_SUCCESS && size == bytes && stored == expected
+}
+
+/// Only call in response to an explicit user action.
+pub fn set_startup(enabled: bool) -> Result<(), String> {
+    let status = if enabled {
+        let command = startup_command()?;
+        unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER,
+                RUN_KEY,
+                RUN_VALUE,
+                REG_SZ,
+                command.as_ptr().cast(),
+                size_of_val(command.as_slice()) as u32,
+            )
+        }
+    } else {
+        let status = unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, RUN_VALUE) };
+        if matches!(status, ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND) {
+            return Ok(());
+        }
+        status
+    };
+    if status == ERROR_SUCCESS {
+        Ok(())
+    } else {
+        Err(io::Error::from_raw_os_error(status as i32).to_string())
+    }
+}

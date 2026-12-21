@@ -1,5 +1,7 @@
 //! Non-interactive Win32 integration check. No tray, hotkey or user settings.
 #![allow(dead_code)]
+#[path = "../src/game.rs"]
+mod game;
 #[path = "../src/shell.rs"]
 mod shell;
 
@@ -11,5 +13,17 @@ fn hidden_window_accepts_full_card_before_show() {
     let rect = shell.rect();
     assert_eq!((rect.right - rect.left, rect.bottom - rect.top), (440, 100));
     assert!(!shell.visible());
+    game::apply_input(shell.hwnd, true).unwrap();
+    game::apply_input(shell.hwnd, false).unwrap();
     assert!(shell.paint((0, 0), 10, 10, &[], 255).is_err());
+}
+
+#[test]
+#[ignore = "Temporarily registers Ctrl+Alt+O. Run only on an interactive test desktop."]
+fn register_and_release_global_shortcut() {
+    let window = shell::Shell::create(true).unwrap().unwrap();
+    for _ in 0..2 {
+        game::register_hotkey(window.hwnd).unwrap();
+        game::unregister_hotkey(window.hwnd);
+    }
 }

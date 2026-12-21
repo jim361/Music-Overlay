@@ -1,0 +1,410 @@
+use crate::{
+    game,
+    media::{MediaWorker, Snapshot},
+    playback::{Playback, has_media},
+    render::{Content, Renderer},
+    shell::{self, Shell},
+};
+use music_overlay::config::{Settings, Store};
+use std::{
+    io,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Foundation::POINT,
+    UI::{
+        Input::KeyboardAndMouse::{ReleaseCapture, SetCapture},
+        WindowsAndMessaging::*,
+    },
+};
+
+pub struct Desktop {
+    pub shell: Shell,
+    pub store: Store,
+    pub preview: Option<Settings>,
+    pub isolated: bool,
+    pub running: bool,
+    worker: Option<MediaWorker>,
+    playback: Playback,
+    renderer: Renderer,
+    path: Option<PathBuf>,
+    hotkey: bool,
+    drag: Option<POINT>,
+    dirty: bool,
+    last_frame: Option<Instant>,
+    last_tooltip: String,
+    last_alpha: u8,
+    last_tray: Instant,
+    tray_ok: bool,
+}
+
+pub fn demo() -> Snapshot {
+    Snapshot {
+        source: "Demo".into(),
+        title: "Night Drive".into(),
+        artist: "Music Overlay".into(),
+        album: "After Hours".into(),
+        playing: true,
+        position: 58.,
+        duration: 204.,
+        ..Default::default()
+    }
+}
+impl Desktop {
+    pub fn start(isolated: bool, dummy: bool) -> io::Result<Option<Self>> {
+        let Some(mut shell) = Shell::create(isolated)? else {
+            return Ok(None);
+        };
+        // A corrupt file must not be silently overwritten on the next drag.
+        let (path, store) = if isolated {
+            (None, Store::default())
+        } else {
+            let path = Store::path()?;
+            match Store::load(&path) {
+                Ok(store) => (Some(path), store),
+                Err(e) => {
+                    shell::warn(&format!(
+                        "설정을 읽지 못했습니다. 이번 실행에서는 저장하지 않습니다.\nCannot load settings. Changes will not be saved.\n{}\n{e}",
+                        path.display()
+                    ));
+                    (None, Store::default())
+                }
+            }
+        };
+        let mut playback = Playback::default();
+        let worker = if dummy {
+            playback.sample(demo(), Instant::now());
+            None
+        } else {
+            Some(MediaWorker::start(&store.active.source))
+        };
+        let mut hotkey = false;
+        if !isolated {
+            match game::register_hotkey(shell.hwnd) {
+                Ok(()) => hotkey = true,
+                Err(e) => shell::warn(&format!(
+                    "{}\n{e}",
+                    store.active.tr(
+                        "단축키를 등록할 수 없습니다. 트레이 메뉴를 이용하세요.",
+                        "Hotkey unavailable. Use the tray menu."
+                    )
+                )),
+            }
+        }
+        let tray_ok = isolated || shell.notify("Music Overlay", true);
+        if !isolated && !hotkey && !tray_ok {
+            return Err(io::Error::other(
+                "The tray and global hotkey are both unavailable.",
+            ));
+        }
+        let mut app = Self {
+            shell,
+            store,
+            worker,
+            playback,
+            path,
+            hotkey,
+            renderer: Renderer::new(),
+            drag: None,
+            running: true,
+            isolated,
+            dirty: true,
+            preview: None,
+            last_frame: None,
+            last_tooltip: String::new(),
+            last_alpha: 0,
+            last_tray: Instant::now(),
+            tray_ok,
+        };
+        app.input();
+        app.tick()?;
+        Ok(Some(app))
+    }
+
+    fn input(&self) {
+        let through = self
+            .preview
+            .as_ref()
+            .unwrap_or(&self.store.active)
+            .click_through;
+        if let Err(e) = game::apply_input(self.shell.hwnd, through)
+            && !self.isolated
+        {
+            shell::warn(&e);
+        }
+    }
+
+    pub fn save(&self) {
+        if let Some(path) = &self.path
+            && let Err(e) = self.store.save(path)
+        {
+            shell::warn(&format!(
+                "{}\n{e}",
+                self.store
+                    .active
+                    .tr("설정을 저장할 수 없습니다.", "Could not save settings.")
+            ));
+        }
+    }
+    pub fn apply(&mut self, settings: Settings) {
+        let next = settings.normalized();
+        if next.source != self.store.active.source {
+            self.playback.sample(Snapshot::default(), Instant::now());
+            if let Some(worker) = &self.worker {
+                worker.set_source(&next.source);
+            }
+        }
+        self.store.active = next;
+        self.playback.muted = false;
+        self.preview(None);
+        self.save();
+    }
+    pub fn preview(&mut self, next: Option<Settings>) {
+        self.preview = next.map(Settings::normalized);
+        self.input();
+        self.dirty = true;
+    }
+    fn tooltip(&mut self, now: Instant, force: bool) {
+        if self.isolated {
+            return;
+        }
+        let t = &self.playback.track;
+        let tip = if !has_media(t) {
+            self.store
+                .active
+                .tr("재생 중인 미디어 없음", "No media playing")
+                .to_string()
+        } else if t.artist.is_empty() {
+            t.title.clone()
+        } else {
+            format!("{} — {}", t.title, t.artist)
+        };
+        let retry = !self.tray_ok && now.duration_since(self.last_tray) > Duration::from_secs(4);
+        if force || self.last_tooltip != tip || retry {
+            self.tray_ok = self.shell.notify(&tip, force || retry);
+            self.last_tooltip = tip;
+            self.last_tray = now;
+        }
+    }
+    pub fn tick(&mut self) -> io::Result<()> {
+        let now = Instant::now();
+        if let Some(t) = self.worker.as_ref().and_then(MediaWorker::try_recv) {
+            self.dirty |= t != self.playback.track;
+            self.playback.sample(t, now);
+        }
+        if self.dirty || !self.tray_ok {
+            self.tooltip(now, false);
+        }
+        let s = self.preview.as_ref().unwrap_or(&self.store.active);
+        if self.preview.is_none() && !self.playback.visible(s, now) {
+            self.shell.show(false);
+            self.shell.schedule(200);
+            self.dirty = false;
+            self.last_frame = None;
+            return Ok(());
+        }
+        let fallback;
+        let (t, position) = if self.preview.is_some() && !has_media(&self.playback.track) {
+            fallback = demo();
+            (&fallback, fallback.position)
+        } else {
+            (&self.playback.track, self.playback.position(now))
+        };
+        let elapsed = self.playback.elapsed(now);
+        let alpha = if s.animate && has_media(t) && self.preview.is_none() {
+            ((elapsed.min(180) * 215 / 180) + 40) as u8
+        } else {
+            255
+        };
+        let scrolling = s.scroll
+            && t.playing
+            && s.show_title
+            && t.title.chars().count() as i32 * s.title_size > s.width;
+        self.shell.schedule(if scrolling || alpha != 255 {
+            33
+        } else if self.preview.is_some() {
+            90
+        } else {
+            200
+        });
+        let period = if scrolling {
+            Duration::from_millis(30)
+        } else {
+            Duration::from_millis(400)
+        };
+        let redraw = t.playing && (scrolling || s.show_time || s.show_progress);
+        if !self.dirty
+            && self.last_alpha == alpha
+            && self
+                .last_frame
+                .is_some_and(|prev| !redraw || now.duration_since(prev) < period)
+        {
+            return Ok(());
+        }
+        let content = Content {
+            title: &t.title,
+            artist: &t.artist,
+            album: &t.album,
+            playing: t.playing,
+            position,
+            duration: t.duration,
+            art: t.art.as_deref(),
+        };
+        let dpi = self.shell.dpi();
+        let frame = self.renderer.draw(s, &content, dpi, elapsed);
+        let pos = game::place(
+            &s.corner,
+            s.margin,
+            s.x,
+            s.y,
+            frame.width,
+            frame.height,
+            dpi,
+        );
+        self.shell
+            .paint(pos, frame.width, frame.height, &frame.bgra, alpha)?;
+        self.shell.show(!self.isolated);
+        self.dirty = false;
+        self.last_frame = Some(now);
+        self.last_alpha = alpha;
+        Ok(())
+    }
+    fn toggle(&mut self) {
+        self.playback.toggle(&self.store.active, Instant::now());
+        self.dirty = true;
+    }
+    fn menu(&mut self) -> bool {
+        let mut settings = self.store.active.clone();
+        let choices = self.store.choices();
+        let names = choices.iter().map(|v| v.0.clone()).collect::<Vec<_>>();
+        let id = shell::menu(
+            self.shell.hwnd,
+            &settings,
+            self.shell.visible(),
+            self.hotkey,
+            &names,
+        );
+        match id {
+            shell::CMD_SETTINGS => return true,
+            shell::CMD_EXIT => {
+                self.running = false;
+                return false;
+            }
+            shell::CMD_TOGGLE => {
+                self.toggle();
+                return false;
+            }
+            shell::CMD_REFRESH => {
+                if let Some(w) = &self.worker {
+                    w.refresh();
+                }
+                self.dirty = true;
+                return false;
+            }
+            shell::CMD_CLICK => settings.click_through = !settings.click_through,
+            shell::CMD_LOCK => settings.locked = !settings.locked,
+            shell::CMD_RESET => {
+                settings.corner = "tl".into();
+                settings.margin = 32;
+            }
+            id if (shell::CMD_SOURCE..shell::CMD_SOURCE + shell::SOURCES.len()).contains(&id) => {
+                settings.source = shell::SOURCES[id - shell::CMD_SOURCE].into();
+            }
+            id if id >= shell::CMD_PRESET => {
+                let Some((_, s)) = choices.get(id - shell::CMD_PRESET) else {
+                    return false;
+                };
+                settings = s.clone();
+            }
+            _ => return false,
+        }
+        self.apply(settings);
+        false
+    }
+    /// Returns true only for commands that need the modeless settings dialog.
+    pub fn dispatch(&mut self, msg: u32, wp: usize, lp: isize) -> bool {
+        match msg {
+            WM_CLOSE => self.running = false,
+            shell::TRAY if lp == 0 => self.tooltip(Instant::now(), true),
+            shell::TRAY if lp as u32 == WM_LBUTTONUP => self.toggle(),
+            shell::TRAY if lp as u32 == WM_RBUTTONUP => return self.menu(),
+            shell::OPEN_SETTINGS => return true,
+            WM_RBUTTONUP => return self.menu(),
+            WM_HOTKEY if wp == game::HOTKEY_ID as usize => self.toggle(),
+            WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => self.dirty = true,
+            WM_LBUTTONDOWN if !self.store.active.locked && self.preview.is_none() => {
+                let rect = self.shell.rect();
+                let pos = shell::cursor();
+                self.drag = Some(POINT {
+                    x: pos.x - rect.left,
+                    y: pos.y - rect.top,
+                });
+                unsafe {
+                    SetCapture(self.shell.hwnd);
+                }
+            }
+            WM_MOUSEMOVE if self.drag.is_some() => {
+                let off = self.drag.unwrap();
+                let pos = shell::cursor();
+                let s = &mut self.store.active;
+                s.x = pos.x - off.x;
+                s.y = pos.y - off.y;
+                s.corner = "free".into();
+                self.dirty = true;
+            }
+            WM_LBUTTONUP | WM_CAPTURECHANGED if self.drag.take().is_some() => {
+                if msg == WM_LBUTTONUP {
+                    unsafe {
+                        ReleaseCapture();
+                    }
+                }
+                self.save();
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        if self.hotkey {
+            game::unregister_hotkey(self.shell.hwnd);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn isolated_overlay_preserves_input_and_reveals_at_full_width() {
+        let mut app = Desktop::start(true, true).unwrap().unwrap();
+        let hwnd = app.shell.hwnd;
+        let style = || unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 };
+        let base = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TOPMOST;
+        assert_eq!(style() & base, base);
+        let gaming = app.store.active.preset("Gaming");
+        app.preview(Some(gaming.clone()));
+        app.tick().unwrap();
+        assert_ne!(style() & WS_EX_TRANSPARENT, 0);
+        app.preview(None);
+        assert_eq!(style() & WS_EX_TRANSPARENT, 0);
+        app.apply(gaming);
+        app.dispatch(WM_LBUTTONDOWN, 0, 0);
+        assert!(app.drag.is_none());
+        app.dispatch(WM_HOTKEY, game::HOTKEY_ID as usize, 0);
+        app.tick().unwrap();
+        assert!(app.playback.muted);
+        app.dispatch(WM_HOTKEY, game::HOTKEY_ID as usize, 0);
+        app.tick().unwrap();
+        let r = app.shell.rect();
+        assert!(r.right - r.left >= app.store.active.width);
+        assert!(!app.playback.muted);
+        assert!(!app.shell.visible());
+        app.dispatch(WM_CLOSE, 0, 0);
+        assert!(!app.running);
+    }
+}
