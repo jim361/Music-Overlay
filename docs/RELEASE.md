@@ -1,95 +1,59 @@
-# Release Guide
+# Windows x64 빌드와 검증
 
-This project ships Windows builds as GitHub Release assets.
+저장소 루트에서 PowerShell을 사용한다. 새 PC에는 Rust stable MSVC, Visual Studio C++ 빌드 도구와 Windows SDK가 필요하다. 설치 마법사 생성에는 [Inno Setup 6](https://jrsoftware.org/isdl.php)이 필요하다. 이 프로젝트에서 검증한 조합은 Rust 1.100.1과 Inno Setup 6.7.4다. 메모리 측정 스크립트에만 Python 3.10 이상이 필요하다.
 
-Recommended user download:
-
-- `MusicOverlaySetup-<version>-win-x64.exe`: setup wizard
-
-Portable fallback:
-
-- `MusicSkinOverlay-<version>-win-x64.zip`: portable onedir package
-
-## Versioning
-
-Use semantic version tags:
-
-```text
-v0.1.0
-v0.3.0
-v1.0.0
-```
-
-## Local Build
-
-Build the executable folder:
+## 빌드
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build_exe.ps1
+. .\scripts\native-env.ps1
+.\scripts\build_exe.ps1
+.\scripts\package_release.ps1
+.\scripts\build_installer.ps1
 ```
 
-Create the portable release zip:
+`native-env.ps1`은 프로젝트 전용 `.tools\cargo`가 있으면 현재 PowerShell에서만 사용한다. 없으면 기존 PATH를 유지한다. 최초 빌드에서 Cargo가 종속성을 받는다. 이후 `build_exe.ps1 -Offline`으로 캐시를 사용할 수 있다. `ISCC.exe`는 프로젝트의 `.tools\inno`, PATH, Program Files의 Inno Setup 6 순서로 찾는다. CI는 [Inno Setup 6.7.4](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_4)의 해시를 확인한 다음 [포터블 옵션](https://jrsoftware.org/inno-setup/documentation/topic_technotes.htm)으로 준비한다.
+
+- `dist\native\MusicSkinOverlay.exe`는 단독 실행 파일이다.
+- `artifacts\MusicSkinOverlay-v0.5.0-win-x64.zip`은 실행 파일, 라이선스, 한영 사용 설명서를 포함한다.
+- `artifacts\MusicOverlaySetup-v0.5.0-win-x64.exe`는 기존 AppId를 유지한 설치 마법사다. 사용자 설정은 설치 디렉터리 밖에 저장된다. 기존 Python 버전의 파일이 남을 수 있으므로 업그레이드 테스트를 거친다.
+
+## 테스트
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\package_release.ps1 -Version v0.3.0
+. .\scripts\native-env.ps1
+$env:MUSIC_OVERLAY_EXE = (Resolve-Path .\dist\native\MusicSkinOverlay.exe).Path
+Set-Location native
+cargo fmt --all -- --check
+cargo clippy --all-targets --locked --no-deps -- -D warnings
+cargo test --locked --all-targets -- --test-threads=1
 ```
 
-Expected output:
-
-```text
-artifacts\MusicSkinOverlay-v0.3.0-win-x64.zip
-```
-
-Create the setup wizard:
+화면을 사용할 수 있는 Windows 세션에서만 다음 추가 검사를 실행한다. 실제 앱을 먼저 닫는다. 단축키를 잠깐 점유하며 마지막 검사는 테스트 설정으로 앱과 설정 창을 두 번 연다. 창 테스트는 시작 프로그램 등록을 바꾸지 않는다.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1 -Version v0.3.0
+cargo test --locked --test media --test render -- --ignored --test-threads=1 --nocapture
+cargo test --locked --test window -- --ignored --test-threads=1
+cargo test --locked --test lifecycle -- --ignored --test-threads=1
+Set-Location ..
 ```
 
-Expected output:
+`cargo test --locked --test render -- --ignored preview`는 네이티브 테스트 프레임을 `native\target\render-*.png`로 출력한다.
 
-```text
-artifacts\MusicOverlaySetup-v0.3.0-win-x64.exe
-```
+## 진단
 
-Installer builds require Inno Setup 6.
-
-## GitHub Actions Release
-
-After changes are pushed to GitHub:
+- `--dummy --open-settings`로 실제 미디어 없이 설정과 예시 곡을 표시한다.
+- `--probe --exit-after 5`는 숨겨진 창에서 5초간 동작한다. 사용자 설정을 읽거나 쓰지 않고 트레이와 단축키도 등록하지 않는다.
+- 일반 실행에서 `--exit-after N`을 지정하면 N초 후 종료한다. 1에서 600까지 허용한다.
 
 ```powershell
-git tag v0.3.0
-git push origin main
-git push origin v0.3.0
+python -B scripts\measure_memory.py dist\native\MusicSkinOverlay.exe
+python -B scripts\measure_memory.py dist\native\MusicSkinOverlay.exe --dummy
 ```
 
-The `Windows Build` workflow will:
+메모리 측정은 Windows 미디어 서비스 연결이 가능한 사용자 세션에서 실행한다. 샌드박스에서 연결이 차단되면 실제 환경과 직접 비교할 수 없다. [측정 결과](VALIDATION.md)
 
-1. Install Python 3.12 dependencies.
-2. Build the PyInstaller onedir app.
-3. Package `dist\MusicSkinOverlay` as a zip.
-4. Install Inno Setup.
-5. Build the setup wizard.
-6. Upload both artifacts.
-7. Create a GitHub Release for `v*` tags.
+## 배포
 
-## User Notes
+버전은 `native/Cargo.toml`에서 관리하고 `Cargo.lock`을 함께 갱신한다. 빌드 시 실행 파일에 버전이 포함된다. ZIP과 설치 파일은 기본적으로 이 버전으로 이름을 짓는다. 이전 버전 산출물이 섞이지 않도록 패키징 전에 새로 빌드한다.
 
-Tell users to prefer the setup wizard:
-
-```text
-MusicOverlaySetup-v0.3.0-win-x64.exe
-```
-
-For portable use, tell users to extract the zip and run:
-
-```text
-MusicSkinOverlay\MusicSkinOverlay.exe
-```
-
-The `_internal` folder must stay next to the exe for the portable zip.
-
-Python does not need to be installed separately for either release asset.
-
-The executable is currently unsigned, so Windows SmartScreen may show a warning.
+[Windows Build](../.github/workflows/windows-build.yml)는 브랜치 및 PR에서 네이티브 빌드, 테스트와 패키징을 수행한다. GitHub Release는 버전에 일치하는 v 태그를 원격에 푸시하는 경우만 생성한다. 공개 전 [미확인 항목](TASKS.md)과 코드 서명 여부를 검토한다. 로컬 빌드만으로는 외부에 공개되지 않는다.

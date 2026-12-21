@@ -1,66 +1,38 @@
-# Tasks
+# v0.5.0 인수 체크리스트
 
-## Now
+2026-12-21 기준. 완료는 아래에 적힌 범위에서 검증한 결과다. [측정 기록](VALIDATION.md)과 [재현 절차](RELEASE.md)를 함께 본다.
 
-- [x] GSMTC probe 작성
-- [x] Python 3.12 설치
-- [x] `winsdk` 설치
-- [x] Spotify 데스크톱 세션 검증
-- [x] Chrome 미디어 세션 검증
-- [x] GSMTC 설계 결정 문서화
-- [x] PySide6 설치
-- [x] 더미 오버레이 실행 확인
-- [x] GSMTC 오버레이 실행 확인
+## 01 · 감지와 복구
 
-## MVP Implementation
+- [x] 재생 중인 고정 소스 우선, 현재 세션 선택, 종료 후 이전 곡 제거 테스트
+- [x] 늦은 표지 재시도, 진행 중인 요청 취소, 이벤트 병합 테스트
+- [x] 실제 Windows 미디어 관리자 연결과 이벤트 등록
+- [ ] Spotify 데스크톱에서 20곡 연속 전환. 매번 2초 이내 올바른 제목과 표지가 표시되는지 기록
+- [ ] 브라우저 두 탭과 Spotify를 동시에 열고 자동과 고정 소스를 교차 확인
+- [ ] 전체 플레이어를 종료하고 3초 안에 잔상이 없어지는지 확인. 일시정지와 종료를 구별
+- [ ] YouTube Music 웹·PWA, Edge 실제 재생 환경 확인
 
-- [x] `MediaSnapshot` 모델 구현
-- [x] `NowPlayingProvider` 인터페이스 구현
-- [x] `DummyProvider` 구현
-- [x] `GSMTCProvider` 구현
-- [x] `SessionSelector` 구현
-- [x] `ThemeManager` 구현
-- [x] `SettingsManager` 구현
-- [x] `OverlayWindow` 구현
-- [x] `main.py` 실행 엔트리 구현
-- [x] README 작성
+## 02 · 화면
 
-## Validation
+- [x] 32개 표시 조합, 96·144·192 DPI 렌더링, 첫 화면 폭과 자동 숨김 경계
+- [x] 한국어·영어 글꼴, 긴 제목 말줄임과 스크롤, 정렬 세 가지
+- [x] 표지 지연 도착과 교체, 자동 포인트, 투명도, 렌더러 핸들 정리
 
-- [ ] Spotify 재생 중 오버레이 표시
-- [x] GSMTC Provider snapshot 조회
-- [x] GSMTC Provider 오버레이 smoke test
-- [x] 우클릭 source 선택 메뉴
-- [x] `Esc` 종료
-- [x] PyInstaller spec 추가
-- [x] exe 빌드 스크립트 추가
-- [x] PyInstaller onedir 빌드 성공
-- [x] packaged exe smoke test
-- [x] viewer-only 방향 문서화
-- [x] release 실행 폴더 구성
-- [x] release exe smoke test
-- [x] 시스템 트레이 아이콘
-- [x] 트레이 source 선택 메뉴
-- [x] 트레이 오버레이 숨김/표시
-- [x] 별도 설정 창
-- [x] 설정 창 source/opacity/time/progress/position 옵션
-- [ ] Spotify 일시정지 상태 표시
-- [ ] Spotify 다음 곡 이동 시 UI 갱신
-- [ ] Spotify 앨범아트 갱신
-- [ ] Chrome 세션 fixed source 표시
-- [ ] 미디어 세션 없음 상태 표시
+## 03 · 게임
 
-## Later
+- [x] 숨겨진 창에서 클릭 통과 스타일, 포커스 방지, 위치 잠금
+- [x] 실제 단축키 등록과 해제 및 별도 메시지 기반 표시 전환
+- [x] 음수 좌표와 보조 모니터 분리 상황을 가상 영역으로 재현
+- [ ] 테두리 없는 게임에서 카드 아래 클릭과 키보드 포커스 확인
+- [ ] 서로 다른 배율의 모니터 이동, 케이블 분리, 재연결 후 위치 확인
+- [ ] 테스트 계정에서 시작 프로그램 켜기, 로그인, 끄기, 제거 후 등록 상태 확인
 
-- [ ] 트레이 아이콘
-- [ ] 클릭 통과 모드
-- [x] PyInstaller 패키징
-- [x] packaged exe 실행 검증
-- [ ] YouTube Music PWA 검증
+## 04 · 설정과 배포
 
-## Not Planned
+- [x] 한국어·영어 설정, 프리셋 저장·덮어쓰기·삭제, 기본값 복원, 취소
+- [x] 실제 배포용 EXE에서 임시 사용자 설정으로 미리보기, 확인, 종료, 재시작 후 복원 검증
+- [x] Rust 포맷 및 Clippy 검사, 포터블 EXE·ZIP과 설치 마법사 빌드
+- [ ] 깨끗한 Windows 테스트 환경에서 설치·업그레이드·제거 및 GitHub Actions 확인
+- [ ] 4시간 메모리 추이, 대기 CPU, 일주일 사용 중 불편 기록
 
-- [ ] Play/Pause 버튼
-- [ ] Previous/Next 버튼
-- [ ] Seek 조작
-- [ ] 앱별 볼륨 조작
+공개 태그와 GitHub Release는 만들지 않았다. 미완료 항목은 실제 사용 환경과 배포 승인 여부가 필요한 검증이다.

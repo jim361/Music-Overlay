@@ -1,27 +1,20 @@
+param([switch]$Offline)
+
 $ErrorActionPreference = "Stop"
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+. (Join-Path $PSScriptRoot 'native-env.ps1')
 
-$root = Resolve-Path (Join-Path $PSScriptRoot "..")
-Set-Location $root
-
-$pythonExe = Join-Path $env:LOCALAPPDATA "Programs\Python\Python312\python.exe"
-
-function Invoke-Python {
-    if (Test-Path $pythonExe) {
-        & $pythonExe @args
-    } else {
-        py -3.12 @args
-    }
+Push-Location (Join-Path $root 'native')
+try {
+    $options = @('build', '--release', '--locked', '--bin', 'music-overlay')
+    if ($Offline) { $options += '--offline' }
+    & cargo @options
+    if ($LASTEXITCODE -ne 0) { throw "Native build failed" }
+    $dist = Join-Path $root 'dist\native'
+    New-Item -ItemType Directory -Force -Path $dist | Out-Null
+    $exe = Join-Path $dist 'MusicSkinOverlay.exe'
+    Copy-Item -LiteralPath 'target\release\music-overlay.exe' -Destination $exe -Force
+    Write-Host "Native build complete: $exe"
+} finally {
+    Pop-Location
 }
-
-Invoke-Python -m pip install -r requirements.txt
-Invoke-Python -m pip install -r requirements-build.txt
-Invoke-Python -m PyInstaller packaging\music_skin_overlay.spec --noconfirm --clean
-
-$exePath = Join-Path $root "dist\MusicSkinOverlay\MusicSkinOverlay.exe"
-if (-not (Test-Path $exePath)) {
-    throw "Build failed: $exePath was not created."
-}
-
-Write-Host ""
-Write-Host "Build complete:"
-Write-Host "  dist\MusicSkinOverlay\MusicSkinOverlay.exe"

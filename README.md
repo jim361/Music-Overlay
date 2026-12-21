@@ -1,12 +1,30 @@
 # Music Overlay
 
-A compact Windows now-playing overlay for GSMTC media sessions.
+Windows에서 게임이나 작업 화면 위에 현재 곡을 띄웁니다. Spotify와 브라우저가 Windows에 전달한 곡 정보를 읽으며 로그인이나 별도 플러그인이 필요 없습니다.
 
-## Language
+A native Windows now-playing card for borderless games and desktop work. It uses Windows media sessions and leaves playback controls to the player.
 
-- [한국어](README.ko.md)
-- [English](README.en.md)
+![한영 곡명과 재생 시간 예시](docs/images/overlay.png)
 
-## Download
+[한국어 사용법](README.ko.md) · [English guide](README.en.md) · [개발 현황](docs/ROADMAP.md) · [빌드와 검증](docs/RELEASE.md)
 
-Get the latest Windows installer or portable zip from [Releases](https://github.com/jim361/Music-Overlay/releases/latest).
+## v0.5.0
+
+- **Gaming** shows a short, click-through notification on a track change.
+- **Desktop** keeps the full card visible.
+- **Minimal** shows the cover and title while music is playing.
+
+Open the tray menu to switch presets or change settings. **Ctrl+Alt+O** toggles the overlay. Launching the app again opens settings.
+
+[GitHub Releases](https://github.com/jim361/Music-Overlay/releases) lists published builds. Check the version before downloading. The instructions here describe the Rust version in this branch. The v0.3.0 release uses Python and PySide6.
+
+## Build on Windows x64
+
+Install stable Rust for MSVC, Visual Studio C++ build tools and the Windows SDK. From PowerShell at the repository root, run
+
+```powershell
+.\scripts\build_exe.ps1
+.\dist\native\MusicSkinOverlay.exe
+```
+
+The resulting EXE runs on its own. See [LICENSE](LICENSE) for the MIT license.

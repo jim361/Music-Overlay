@@ -1,211 +1,34 @@
-# Technical Design
+# Music Overlay 네이티브 구조
 
-## 아키텍처
+v0.5.0은 Windows x64에서 Rust 단일 실행 파일로 동작한다. 종전 Python 버전의 아키텍처는 `git show v0.3.0:docs/TECHNICAL_DESIGN.md`로 확인할 수 있다. 저장소의 `main.py`, `app/`과 PyInstaller 설정은 기존 버전 참조용이다.
 
-```text
-main.py
-app/
-  media/
-    media_models.py
-    now_playing_provider.py
-    dummy_provider.py
-    gsmtc_provider.py
-    session_selector.py
-  overlay/
-    overlay_window.py
-  config/
-    settings_manager.py
-    theme_manager.py
-themes/
-  default.json
-```
-
-## 데이터 흐름
+## 데이터와 화면 흐름
 
 ```text
-GSMTCProvider
-  -> list sessions
-  -> read properties/timeline/playback info/artwork
-  -> SessionSelector
-  -> MediaSnapshot
-  -> background polling worker
-  -> OverlayWindow.update_snapshot()
+Windows GSMTC
+  → MediaWorker (WinRT MTA, event subscriptions, timed rescan)
+  → Snapshot (latest only)
+  → Playback (clock, mute, track-change deadline)
+  → Renderer (text masks, artwork, premultiplied BGRA)
+  → Shell (UpdateLayeredWindow, tray, Win32 messages)
+
+Settings panel → preview / apply → Desktop → Store → native.json
 ```
 
-## Provider 인터페이스
+- [main.rs](../native/src/main.rs)는 메시지 루프와 모델리스 설정 창을 연결한다. 일반 실행은 세션별 단일 인스턴스다. 두 번째 실행은 기존 창에 설정 열기 메시지를 보낸다.
+- [media.rs](../native/src/media.rs)는 Windows 객체를 백그라운드 스레드에 둔다. UI는 최신 결과 한 건을 가져온다. 변경 신호를 묶고 선택한 세션만 표지를 읽는다. [세부 정책](NATIVE_MEDIA.md)
+- [playback.rs](../native/src/playback.rs)는 앨범아트 도착과 시간 보정이 곡 변경 알림을 연장하지 않도록 한다. 사용자가 직접 숨긴 상태는 다음 곡까지 유지되며 명시적으로 표시하거나 설정을 적용하면 해제된다.
+- [desktop.rs](../native/src/desktop.rs)는 유휴·재생 상태를 판단하고 표시할 프레임을 결정한다. 숨겨지면 화면 그리기를 중단한다. 알파 전환이나 제목 스크롤이 필요할 때 갱신 주기를 단축한다.
+- [render.rs](../native/src/render.rs)는 GDI 글꼴 마스크를 이용하고 CPU에서 투명도를 합성한다. 표지와 텍스트를 캐시한다. 전체 화면을 그리는 Direct2D 장치나 별도 웹뷰가 필요하지 않다. 첫 디코딩은 UI 스레드에서 실행되어 큰 표지에서 지연 가능성이 있다. [렌더링과 한계](NATIVE_RENDER.md)
+- [shell.rs](../native/src/shell.rs)는 처음에 창을 숨기고 완성된 비트맵과 크기를 한 번에 적용한 후 표시한다. 창 콜백에서 상태를 다시 빌리지 않도록 명령을 큐로 넘긴다. 클릭 통과, 위치, 단축키와 실행 등록은 [game.rs](../native/src/game.rs)가 담당한다. [게임 모드](NATIVE_GAME.md)
+- [panel.rs](../native/src/panel.rs)는 필요할 때만 생성한다. 확인 전에는 임시 설정으로 그리며 창 파괴 시 미리보기를 해제한다. [설정 화면](NATIVE_PANEL.md)
 
-`NowPlayingProvider`는 UI가 의존하는 추상 계층이다.
+## 저장과 복구
 
-필수 메서드:
+[config.rs](../native/src/config.rs)의 Store는 `active`와 `custom`을 UTF-8 JSON으로 저장한다. 위치는 `%LOCALAPPDATA%\Music Skin Overlay\native.json`이다. 저장할 때 같은 폴더의 임시 파일을 쓴 후 교체한다. 읽기 오류가 난 네이티브 파일은 자동으로 덮어쓰지 않는다. 네이티브 파일이 없을 때만 기존 `settings.json`의 표시, 언어, 위치, 소스와 스타일을 읽는다.
 
-- `get_snapshot() -> MediaSnapshot`
+색은 0xRRGGBB 정수이고 폰트 폭과 여백은 배율 보정 전 단위다. 자유 배치 좌표는 가상 데스크톱 픽셀이다. 설정 필드를 추가할 때 기본값과 정규화, 이전 버전 이관, 패널, 렌더링 및 테스트를 함께 확인한다. 자동 시작은 개별 사용자가 명시적으로 변경하는 별도 Windows 설정이다. 프리셋에 저장되지 않는다.
 
-초기 구현:
+## 작업 경계
 
-- `DummyProvider`: UI 개발과 테스트용
-- `GSMTCProvider`: Windows GSMTC 기반 실제 Provider
-
-Provider가 GSMTC controls 정보를 읽을 수는 있지만, MVP UI는 playback command를 실행하지 않는다. controls 정보는 향후 진단/호환성 확인용 metadata로만 취급한다.
-
-## MediaSnapshot
-
-UI는 다음 데이터만 사용한다.
-
-- `source_app`
-- `title`
-- `artist`
-- `album`
-- `playback_status`
-- `position_seconds`
-- `duration_seconds`
-- `progress_percent`
-- `thumbnail_bytes`
-- `controls`
-
-## 앨범아트 처리
-
-실사용 앱은 검증 스크립트처럼 매번 파일을 저장하지 않는다.
-
-- Provider가 GSMTC thumbnail stream을 bytes로 읽는다.
-- OverlayWindow는 bytes를 `QPixmap.loadFromData()`로 표시한다.
-- 이전 track identity와 같으면 기존 pixmap을 재사용한다.
-- track identity가 바뀌면 pixmap을 갱신한다.
-
-선택적 디스크 캐시는 추후 기능이다.
-
-## UI Thread 정책
-
-Qt 메인 스레드에서 GSMTC WinRT async 호출을 직접 실행하면 앱이 멈출 수 있다. 실제 스모크 테스트에서 `QApplication` 컨텍스트의 메인 스레드 호출이 timeout으로 이어졌다.
-
-따라서 오버레이는 다음 정책을 사용한다.
-
-- UI thread는 창 표시와 렌더링만 담당한다.
-- Provider polling은 `ThreadPoolExecutor(max_workers=1)`에서 수행한다.
-- poll 결과는 Qt Signal로 UI thread에 전달한다.
-- 이전 polling이 끝나지 않았으면 새 polling을 건너뛴다.
-- Provider 오류는 error snapshot으로 변환해 UI에 표시한다.
-
-## 다중 세션 처리
-
-GSMTC는 여러 미디어 세션을 반환할 수 있다. UI가 임의로 current session만 믿으면 Spotify 음악과 YouTube 영상이 동시에 있을 때 원하지 않는 세션이 표시될 수 있다.
-
-초기 정책:
-
-```text
-selection_mode = auto | fixed
-preferred_source = spotify | chrome | edge | current
-```
-
-Auto 우선순위:
-
-1. preferred source가 있고 playing이면 preferred source
-2. playing Spotify
-3. any playing session
-4. current session
-5. last good snapshot
-6. empty snapshot
-
-Fixed 우선순위:
-
-1. preferred source와 source app id가 매칭되는 세션
-2. last good snapshot
-3. empty snapshot
-
-## 설정 저장
-
-사용자 설정은 다음 위치에 저장한다.
-
-```text
-%LOCALAPPDATA%\Music Skin Overlay\settings.json
-```
-
-저장 대상:
-
-- window position
-- overlay display options
-- media selection mode
-- preferred source
-
-## 오버레이 조작
-
-초기 MVP는 별도 설정 창이나 트레이 아이콘을 만들지 않는다. 대신 frameless window의 최소 조작성을 위해 다음을 제공한다.
-
-- 좌클릭 드래그로 위치 이동
-- 우클릭 메뉴로 source 선택
-- 우클릭 메뉴로 즉시 refresh
-- 우클릭 메뉴 또는 `Esc`로 종료
-- `F5`로 즉시 refresh
-
-재생/일시정지/다음/이전 곡 같은 플레이어 조작은 제공하지 않는다.
-
-## 시스템 트레이
-
-Windows notification area에 `QSystemTrayIcon`을 표시한다.
-
-트레이 메뉴:
-
-- 현재 곡 제목 표시
-- 오버레이 숨김/표시
-- 우선 source 선택: Auto, Spotify, Chrome, Edge, Current
-- 즉시 refresh
-- 설정 창 열기
-- 종료
-
-트레이 아이콘:
-
-- 기본 아이콘은 코드에서 그린다.
-- 앨범아트 대신 RunCat처럼 앱 상태 심볼을 유지한다.
-- tooltip에는 현재 곡명과 아티스트를 표시한다.
-
-## 설정 창
-
-트레이 메뉴와 오버레이 우클릭 메뉴에서 `Settings...`를 열 수 있다.
-
-초기 설정 항목:
-
-- preferred source
-- thumbnail visibility
-- background opacity
-- time/progress visibility
-- title/detail/meta font sizes
-- title/detail/meta/accent colors
-- reset overlay position
-
-설정은 즉시 적용하고 `SettingsManager`를 통해 저장한다. 창을 닫아도 앱은 트레이에 남아 계속 동작한다.
-
-## 테마
-
-테마는 JSON으로 관리한다.
-
-초기 지원:
-
-- window width/height/opacity/radius
-- background color
-- text color
-- sub text color
-- accent/progress color
-- font family
-- font sizes
-- album art layout
-- progress bar layout
-
-## 패키징
-
-PyInstaller onedir 빌드를 우선 사용한다.
-
-```text
-scripts/build_exe.ps1
-packaging/music_skin_overlay.spec
-dist/MusicSkinOverlay/MusicSkinOverlay.exe
-```
-
-테마 파일은 PyInstaller data file로 포함한다. 앱 내부에서는 `resource_path()`를 통해 개발 환경과 PyInstaller 환경 모두에서 같은 방식으로 테마를 찾는다.
-
-초기에는 one-file exe를 사용하지 않는다. PySide6와 WinRT 의존성이 있어 onedir 배포가 디버깅과 안정성 면에서 유리하다.
-
-## 오류 처리
-
-- `winsdk` 미설치: Provider가 명확한 에러 snapshot을 반환한다.
-- 활성 세션 없음: empty snapshot을 표시한다.
-- artwork 읽기 실패: 기본 placeholder를 표시한다.
-- timeline 누락: 진행바를 0으로 표시하고 시간은 `--:--`로 표시한다.
+독점 전체화면 후킹, 게임 프로세스 조작, 재생 제어, 웹 API 인증을 사용하지 않는다. 미디어 메타데이터와 앨범아트는 일반 실행 중 파일로 저장하지 않는다. 사용자 프리셋과 기본 설정은 로컬에만 유지한다.

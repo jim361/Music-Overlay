@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "dev",
+    [string]$Version,
     [switch]$Build
 )
 
@@ -12,13 +12,21 @@ if ($Build) {
     & (Join-Path $PSScriptRoot "build_exe.ps1")
 }
 
-$distExe = Join-Path $root "dist\MusicSkinOverlay\MusicSkinOverlay.exe"
+$distExe = Join-Path $root "dist\native\MusicSkinOverlay.exe"
 if (-not (Test-Path $distExe)) {
     throw "Installer build failed: build output not found at $distExe. Run scripts\build_exe.ps1 first."
 }
 
-$isccCommand = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
-$isccPath = if ($isccCommand) { $isccCommand.Source } else { $null }
+$nativeVersion = "v$((Get-Item -LiteralPath $distExe).VersionInfo.ProductVersion)"
+if (!$Version) { $Version = $nativeVersion }
+if ($Version -ne $nativeVersion -and $Version -notmatch '^dev-[a-f0-9]+$') {
+    throw "Expected version $nativeVersion, got $Version"
+}
+$isccPath = Join-Path $root ".tools\inno\ISCC.exe"
+if (-not (Test-Path -LiteralPath $isccPath)) {
+    $isccCommand = Get-Command "ISCC.exe" -ErrorAction SilentlyContinue
+    $isccPath = if ($isccCommand) { $isccCommand.Source } else { $null }
+}
 if (-not $isccPath) {
     $candidatePaths = @(
         (Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"),
@@ -43,6 +51,7 @@ $safeVersion = $Version -replace "[^A-Za-z0-9._-]", "-"
 $issPath = Join-Path $root "packaging\installer.iss"
 
 & $isccPath "/DAppVersion=$safeVersion" $issPath
+if ($LASTEXITCODE -ne 0) { throw "Installer compiler failed." }
 
 $installerPath = Join-Path $artifactsDir "MusicOverlaySetup-$safeVersion-win-x64.exe"
 if (-not (Test-Path $installerPath)) {

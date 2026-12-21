@@ -1,106 +1,31 @@
-# Roadmap
+# Music Overlay 개발 현황
 
-## Phase 0. GSMTC 검증
+2026-12-21 기준으로 v0.5.0 Windows x64 로컬 배포본을 빌드하고 검증했다. 공개 저장소의 마지막 릴리스는 v0.3.0이다. v0.3.1과 v0.4.0은 Rust 전환 중간 단계다. 단독 사용자는 통합된 v0.5.0부터 실행하면 된다.
 
-상태: 완료
+## 제품 기준
 
-- Python 3.12 설치
-- `winsdk` 설치
-- GSMTC probe 작성
-- Chrome 세션 검증
-- Spotify 데스크톱 세션 검증
-- Spotify 앨범아트 추출 검증
+게임 중 창을 전환하지 않고 현재 곡을 확인한다. 첫 화면부터 읽을 수 있어야 한다. 음악이 사라지거나 사용자가 숨기면 이전 곡이 남지 않아야 한다. 오버레이가 게임 입력을 가로채지 않도록 Gaming 프리셋을 제공한다.
 
-## Phase 1. MVP 오버레이
+## 개발 세션과 결과
 
-상태: 진행 중
+| 세션 | 책임과 결과 | 코드 | 기록 |
+|---|---|---|---|
+| 01 · v0.3.1 | 미디어 감지, 다중 재생 우선순위, 종료 처리, 표지 재시도 | [media.rs](../native/src/media.rs) | [미디어](NATIVE_MEDIA.md) |
+| 02 · 렌더링 | 첫 프레임, 한영 글꼴, 크기, 정렬, 표지 색, 긴 제목 | [render.rs](../native/src/render.rs) | [렌더링](NATIVE_RENDER.md) |
+| 03 · v0.4.0 | 클릭 통과, 위치 잠금, 모니터 복구, 단축키와 시작 옵션 | [game.rs](../native/src/game.rs) | [게임 모드](NATIVE_GAME.md) |
+| 04 · v0.5.0 | 설정 창, 즉시 미리보기, 세 가지 기본 프리셋과 사용자 프리셋 | [panel.rs](../native/src/panel.rs) | [설정](NATIVE_PANEL.md) |
+| PM · 통합 | 설정 이관, 가시성, 트레이, 창·메시지 처리, 테스트와 패키징 | [main.rs](../native/src/main.rs) · [desktop.rs](../native/src/desktop.rs) | [검증 기록](VALIDATION.md) · [빌드](RELEASE.md) |
 
-목표:
+## 단계별 결정
 
-- 더미 데이터 기반 오버레이 실행
-- GSMTC 기반 Spotify 표시
-- 기본 테마와 위치 저장
+1. **v0.3.1 안정화**. 기존 Python 배포본을 보존하고 Rust로 Windows 미디어 엔진과 카드 렌더러를 구성했다. 실제 사용자 세션의 숨김 테스트에서 시제품의 전용 작업 집합이 기존 대비 절반 이하라 네이티브 전환을 진행했다. 기준 커밋은 `d0c418e`다.
+2. **v0.4.0 게임 모드**. 게임 프로세스에 연결하지 않는 레이어 창과 Win32 입력·위치 제어를 추가했다. 단축키와 트레이로 숨기고 복구할 수 있다. 기준 커밋은 `174b9ca`다.
+3. **v0.5.0 개인화**. 필요한 동안만 생성하는 한영 설정 창을 연결했다. Gaming, Desktop, Minimal과 사용자 프리셋, 설정 이관을 통합했다. 기준 커밋은 `6ca8c72`다. 설치 및 포터블 패키징과 문서 갱신은 별도 커밋으로 분리했다.
 
-작업:
+![표지 색상을 반영한 테스트 카드](images/artwork.png)
 
-- 프로젝트 구조 생성
-- PySide6 오버레이 창 구현
-- Provider 인터페이스 구현
-- DummyProvider 구현
-- GSMTCProvider 구현
-- SessionSelector 구현
-- SettingsManager 구현
-- ThemeManager 구현
-- 백그라운드 Provider polling 구현
+## 다음 검증 순서
 
-검증 완료:
+[인수 체크리스트](TASKS.md)에서 실제 게임과 여러 플레이어를 함께 이용하는 상황을 우선 확인한다. 향후 v0.6 후보는 브라우저 세션 수동 선택과 제외 목록이다. 실사용 중 잘못된 선택이 반복되는 경우를 먼저 기록한 뒤 판단한다. 계정 로그인, 재생 제어, 가사 연동, 독점 전체화면 지원은 현재 범위에서 제외한다.
 
-- `py -3.12 main.py --provider dummy --exit-after 2`
-- `py -3.12 main.py --provider gsmtc --exit-after 2`
-- 우클릭 source 메뉴 추가
-- `Esc` 종료, `F5` refresh 추가
-- PyInstaller onedir 빌드 설정 추가
-- packaged exe smoke test 통과
-
-## Phase 2. MVP 안정화
-
-상태: 예정
-
-목표:
-
-- Spotify 데스크톱 사용 경험을 안정화한다.
-
-작업:
-
-- watch 모드에서 곡 변경 갱신 확인
-- 일시정지/재생 상태 갱신 확인
-- 앨범아트 누락 fallback 확인
-- source fixed mode 확인
-- packaged exe 실행 확인
-- README 실행 가이드 정리
-- PyInstaller 패키징 세부 개선
-
-## Phase 3. 표시 안정화
-
-상태: 예정
-
-목표:
-
-- 라디오형 now playing 오버레이로서 표시 품질을 높인다.
-
-작업:
-
-- 긴 곡명/아티스트 말줄임 개선
-- 앨범아트 fallback 개선
-- 진행률 갱신 안정화
-- 소스 선택 상태 표시 개선
-- packaged exe 배포 폴더 정리
-
-## Phase 4. 커스터마이징
-
-상태: 예정
-
-목표:
-
-- 사용자가 스킨처럼 조정할 수 있는 구조를 만든다.
-
-작업:
-
-- 테마 프리셋 추가
-- UI 요소 on/off
-- 투명도 조절
-- 폰트/색상/간격 확장
-- 설정 UI 또는 설정 파일 가이드
-
-## Phase 5. 확장 검토
-
-상태: 예정
-
-후보:
-
-- YouTube Music PWA 검증
-- Chrome 내 YouTube/YouTube Music 구분 보조 방식
-- 표시용 단축키
-- 트레이 아이콘
-- 클릭 통과 모드
-- Xbox Game Bar 위젯 검토
+[최초 기획서](Music%20Overlay%20project.md), [기존 MVP](MVP_SPEC.md)와 [초기 GSMTC 검증](GSMTC_VALIDATION.md)은 과거 기록으로 남긴다. 현재 기능과 검증 상태는 이 문서와 검증 기록을 우선한다.

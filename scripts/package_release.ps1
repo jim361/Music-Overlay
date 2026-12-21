@@ -1,35 +1,20 @@
 param(
-    [string]$Version = "dev",
+    [string]$Version,
     [switch]$Build
 )
 
 $ErrorActionPreference = "Stop"
-
-$root = Resolve-Path (Join-Path $PSScriptRoot "..")
-Set-Location $root
-
-if ($Build) {
-    & (Join-Path $PSScriptRoot "build_exe.ps1")
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if ($Build) { & (Join-Path $PSScriptRoot "build_exe.ps1") }
+$exe = Get-Item -LiteralPath (Join-Path $root 'dist\native\MusicSkinOverlay.exe')
+$nativeVersion = "v$($exe.VersionInfo.ProductVersion)"
+if (!$Version) { $Version = $nativeVersion }
+if ($Version -ne $nativeVersion -and $Version -notmatch '^dev-[a-f0-9]+$') {
+    throw "Expected version $nativeVersion, got $Version"
 }
-
-$distDir = Join-Path $root "dist\MusicSkinOverlay"
-$exePath = Join-Path $distDir "MusicSkinOverlay.exe"
-if (-not (Test-Path $exePath)) {
-    throw "Package failed: build output not found at $exePath. Run scripts\build_exe.ps1 first."
-}
-
-$artifactsDir = Join-Path $root "artifacts"
-New-Item -ItemType Directory -Path $artifactsDir -Force | Out-Null
-
-$safeVersion = $Version -replace "[^A-Za-z0-9._-]", "-"
-$zipPath = Join-Path $artifactsDir "MusicSkinOverlay-$safeVersion-win-x64.zip"
-
-if (Test-Path $zipPath) {
-    Remove-Item -LiteralPath $zipPath -Force
-}
-
-Compress-Archive -LiteralPath $distDir -DestinationPath $zipPath -CompressionLevel Optimal
-
-Write-Host ""
-Write-Host "Package complete:"
-Write-Host "  $zipPath"
+$dir = Join-Path $root 'artifacts'
+New-Item -ItemType Directory -Path $dir -Force | Out-Null
+$zip = Join-Path $dir "MusicSkinOverlay-$Version-win-x64.zip"
+$files = @($exe.FullName, (Join-Path $root "LICENSE"), (Join-Path $root "README.ko.md"), (Join-Path $root "README.en.md"))
+Compress-Archive -LiteralPath $files -DestinationPath $zip -CompressionLevel Optimal -Force
+Write-Host "Portable archive: $zip"
