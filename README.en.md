@@ -21,7 +21,8 @@ Start Spotify or play media in a browser. Right-click the card or tray icon to o
 - **Ctrl+Alt+O** or a tray click toggles the overlay. Explicitly hiding the card suppresses future notifications until you show it again. If the shortcut is taken, use the tray.
 - Turn off both click-through and position lock in the tray menu and close Settings before dragging. Reset Position restores a visible corner.
 - Choose Auto, Spotify, Chrome, Edge or the current Windows session. Auto prefers a playing Spotify session. Fixed browser choices prefer active playback. Sites sharing an app identity may be indistinguishable.
-- Use Refresh to rescan or Quit to stop the background app.
+- The card uses the album cover or media thumbnail supplied by the player, even without an album title. Check **Settings → Layout → Album art** if missing. The record icon is a placeholder when no usable image is available.
+- Use Refresh to reload metadata and artwork or Quit to stop the background app.
 
 ## Appearance
 

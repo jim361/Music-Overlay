@@ -19,7 +19,7 @@ Settings panel → preview / apply → Desktop → Store → native.json
 - [media.rs](../native/src/media.rs)는 Windows 객체를 백그라운드 스레드에 둔다. UI는 최신 결과 한 건을 가져온다. 변경 신호를 묶고 선택한 세션만 표지를 읽는다. [세부 정책](NATIVE_MEDIA.md)
 - [playback.rs](../native/src/playback.rs)는 앨범아트 도착과 시간 보정이 곡 변경 알림을 연장하지 않도록 한다. 사용자가 직접 숨긴 상태는 다음 곡까지 유지되며 명시적으로 표시하거나 설정을 적용하면 해제된다.
 - [desktop.rs](../native/src/desktop.rs)는 유휴·재생 상태를 판단하고 표시할 프레임을 결정한다. 숨겨지면 화면 그리기를 중단한다. 알파 전환이나 제목 스크롤이 필요할 때 갱신 주기를 단축한다.
-- [render.rs](../native/src/render.rs)는 GDI 글꼴 마스크를 이용하고 CPU에서 투명도를 합성한다. 표지와 텍스트를 캐시한다. 전체 화면을 그리는 Direct2D 장치나 별도 웹뷰가 필요하지 않다. 첫 디코딩은 UI 스레드에서 실행되어 큰 표지에서 지연 가능성이 있다. [렌더링과 한계](NATIVE_RENDER.md)
+- [render.rs](../native/src/render.rs)는 GDI 글꼴 마스크를 이용하고 CPU에서 투명도를 합성한다. 표지와 텍스트를 캐시한다. 전체 화면을 그리는 Direct2D 장치나 별도 웹뷰가 필요하지 않다. [artwork.rs](../native/src/artwork.rs)에서 선택한 세션의 표지를 백그라운드로 디코딩하고 검증한다. [렌더링과 한계](NATIVE_RENDER.md)
 - [shell.rs](../native/src/shell.rs)는 처음에 창을 숨기고 완성된 비트맵과 크기를 한 번에 적용한 후 표시한다. 창 콜백에서 상태를 다시 빌리지 않도록 명령을 큐로 넘긴다. 클릭 통과, 위치, 단축키와 실행 등록은 [game.rs](../native/src/game.rs)가 담당한다. [게임 모드](NATIVE_GAME.md)
 - [panel.rs](../native/src/panel.rs)는 필요할 때만 생성한다. 확인 전에는 임시 설정으로 그리며 창 파괴 시 미리보기를 해제한다. [설정 화면](NATIVE_PANEL.md)
 

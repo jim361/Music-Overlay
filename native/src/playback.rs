@@ -102,7 +102,7 @@ mod tests {
         let mut song = song("A");
         p.sample(song.clone(), t);
         assert!(p.visible(&s, t));
-        song.art = Some(vec![0, 2].into());
+        song.art = Some(image::RgbaImage::new(2, 2).into());
         song.duration = 8.;
         p.sample(song, t + Duration::from_millis(750));
         assert!(!p.visible(&s, t + Duration::from_secs(1)));

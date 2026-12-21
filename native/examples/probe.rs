@@ -59,7 +59,7 @@ fn main() {
                 playing: t.playing,
                 duration: t.duration,
                 position: state.position(now),
-                art: t.art.as_deref(),
+                art: t.art.as_ref(),
             },
             shell.dpi(),
             state.elapsed(now),

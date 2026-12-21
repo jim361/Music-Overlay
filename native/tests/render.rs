@@ -4,6 +4,7 @@ mod render;
 use std::io::Cursor;
 
 use image::{ImageFormat, Rgba, RgbaImage};
+use music_overlay::artwork::decode;
 use music_overlay::config::Settings;
 use render::{Content, Frame, Renderer};
 
@@ -125,20 +126,27 @@ fn late_replaced_and_invalid_art_preserve_orientation_and_alpha() {
     let mut replacement = png(RgbaImage::from_pixel(10, 10, Rgba([255, 128, 32, 255])));
     replacement.resize(bytes.len().max(replacement.len()), 0);
     bytes.resize(replacement.len(), 0);
-    content.art = Some(&bytes);
+    let first = decode(&bytes).unwrap();
+    content.art = Some(&first);
     let frame = renderer.draw(&s, &content, 96, 0);
     check(&frame);
     assert_eq!(pixel(&frame, 16, 30), [0, 0, 128, 128]);
     assert_eq!(pixel(&frame, 50, 75), [255, 0, 0, 255]);
     assert!(renderer.draw(&s, &content, 96, 1).bgra == frame.bgra);
-    content.art = Some(&replacement);
+    let second = decode(&replacement).unwrap();
+    content.art = Some(&second);
     assert_eq!(
         pixel(&renderer.draw(&s, &content, 96, 3), 50, 50),
         [32, 128, 255, 255]
     );
     for bad in [Some(&[0, 1, 2][..]), None] {
-        content.art = bad;
-        assert!(renderer.draw(&s, &content, 96, 4).bgra == fallback.bgra);
+        let art = bad.and_then(decode);
+        assert!(art.is_none());
+        let missing = Content {
+            art: art.as_ref(),
+            ..track()
+        };
+        assert!(renderer.draw(&s, &missing, 96, 4).bgra == fallback.bgra);
     }
 }
 
@@ -158,8 +166,11 @@ fn supported_cover_formats_and_transparent_fallback() {
     ] {
         let mut data = Cursor::new(Vec::new());
         sample.write_to(&mut data, format).unwrap();
+        let decoded = decode(data.get_ref()).unwrap();
         let song = Content {
-            art: Some(data.get_ref()),
+            album: "",
+            artist: "",
+            art: Some(&decoded),
             ..track()
         };
         let frame = renderer.draw(&s, &song, 144, 0);
@@ -171,8 +182,10 @@ fn supported_cover_formats_and_transparent_fallback() {
         assert_eq!(p[3], 255);
     }
     let empty = png(RgbaImage::new(8, 8));
+    let invalid = decode(&empty);
+    assert!(invalid.is_none());
     let song = Content {
-        art: Some(&empty),
+        art: invalid.as_ref(),
         ..track()
     };
     assert!(renderer.draw(&s, &song, 96, 0).bgra == renderer.draw(&s, &track(), 96, 0).bgra);
@@ -187,8 +200,9 @@ fn auto_accent_without_visible_cover_and_bounded_position() {
         ..blank()
     };
     let png = png(RgbaImage::from_pixel(4, 4, Rgba([16, 220, 150, 255])));
+    let decoded = decode(&png).unwrap();
     let mut content = Content {
-        art: Some(&png),
+        art: Some(&decoded),
         position: 5.0,
         duration: 10.0,
         ..track()
@@ -365,8 +379,9 @@ fn preview() {
         };
         Rgba([rgb[0], rgb[1], rgb[2], 255])
     }));
+    let decoded = decode(&bytes).unwrap();
     let mut song = Content {
-        art: Some(&bytes),
+        art: Some(&decoded),
         ..track()
     };
     s.auto_accent = true;

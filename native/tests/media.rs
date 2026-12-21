@@ -66,7 +66,7 @@ fn timeline_advances_only_when_playing_and_clamps_to_duration() {
 #[test]
 fn cover_identity_ignores_progress_but_detects_another_track() {
     let mut first = fake_track("A");
-    first.art = Some(Arc::from([7, 8, 9]));
+    first.art = Some(Arc::new(image::RgbaImage::new(2, 2)));
     let mut next = first.clone();
     next.position = 10.0;
     next.playing = true;
@@ -95,6 +95,28 @@ fn missing_art_retries_quickly_then_backs_off_until_success() {
     retry.record(now, true);
     assert!(retry.at.is_none());
     assert_eq!(retry.attempt, 0);
+}
+
+#[test]
+fn invalid_then_valid_image_retries_and_preserves_same_track() {
+    use image::{ImageFormat, Rgba, RgbaImage};
+    let mut data = std::io::Cursor::new(Vec::new());
+    let sample = RgbaImage::from_pixel(20, 20, Rgba([125, 190, 222, 255]));
+    sample.write_to(&mut data, ImageFormat::Png).unwrap();
+    let now = Instant::now();
+    let mut retry = ArtRetry::default();
+    let mut art = None;
+    retry.accept(&mut art, Some(&data.get_ref()[..20]), now);
+    assert!(art.is_none() && retry.at.is_some());
+    retry.accept(&mut art, Some(data.get_ref()), now);
+    assert_eq!(art.as_deref(), Some(&sample));
+    assert!(retry.at.is_none());
+    retry.accept(&mut art, Some(b"invalid"), now);
+    assert_eq!(art.as_deref(), Some(&sample));
+    assert!(retry.at.is_some());
+    retry.accept(&mut art, None, now);
+    assert_eq!(art.as_deref(), Some(&sample));
+    assert_eq!(retry.attempt, 2);
 }
 
 #[test]

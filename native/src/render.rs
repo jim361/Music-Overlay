@@ -1,9 +1,10 @@
 //! Off-screen overlay composition. No window or GDI handle survives a draw call.
 
-use std::io::Cursor;
 use std::ptr::null_mut;
+use std::sync::Arc;
 
-use image::{ImageReader, Limits, RgbaImage, imageops};
+use image::{RgbaImage, imageops};
+use music_overlay::artwork::Artwork;
 use music_overlay::config::Settings;
 use windows_sys::Win32::{
     Foundation::{RECT, SIZE},
@@ -17,7 +18,7 @@ pub struct Content<'a> {
     pub position: f64,
     pub duration: f64,
     pub playing: bool,
-    pub art: Option<&'a [u8]>,
+    pub art: Option<&'a Artwork>,
 }
 
 /// Top-down premultiplied BGRA, with exactly width * 4 bytes per row.
@@ -111,7 +112,7 @@ impl Renderer {
         let gap = if s.show_art && stack > 0 { px(14) } else { 0 };
         let art = if s.show_art { side } else { 0 };
         let x = pad + art + gap;
-        // Compare actual bytes, including None -> Some and same-length replacements.
+        // Late images and same-size replacements arrive as new shared artwork.
         let need_cover = s.show_art || (s.show_progress && s.auto_accent);
         let changed = need_cover && self.cover.update(content.art, side);
         let tint = if need_cover && s.auto_accent {
@@ -384,63 +385,32 @@ fn record(x: i32, y: i32, side: i32, accent: u32) -> u32 {
 
 #[derive(Default)]
 struct Cover {
-    bytes: Vec<u8>,
+    source: Option<Artwork>,
     side: i32,
     image: Option<RgbaImage>,
     accent: Option<u32>,
 }
 
 impl Cover {
-    fn update(&mut self, bytes: Option<&[u8]>, side: i32) -> bool {
-        let bytes = bytes
-            .filter(|b| b.len() <= 8 * 1024 * 1024)
-            .unwrap_or_default();
-        if self.side == side && self.bytes == bytes {
+    fn update(&mut self, art: Option<&Artwork>, side: i32) -> bool {
+        let same = match (self.source.as_ref(), art) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if self.side == side && same {
             return false;
         }
-        self.bytes = bytes.to_vec();
+        self.source = art.cloned();
         self.side = side;
-        self.image = if bytes.is_empty() {
-            None
-        } else {
-            decode(bytes, side as u32)
-        };
+        self.image = art.and_then(|image| resize_cover(image, side as u32));
         self.accent = self.image.as_ref().and_then(accent);
         true
     }
 }
 
-fn decode(bytes: &[u8], side: u32) -> Option<RgbaImage> {
-    let mut reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
-    limits.max_alloc = Some(96 * 1024 * 1024);
-    reader.limits(limits);
-    let image = reader.decode().ok()?;
-    let (w, h) = (image.width(), image.height());
-    let n = w.min(h);
-    if n == 0 {
-        return None;
-    }
-    // Crop first so a very wide video thumbnail cannot create a huge intermediate.
-    let mut src = if w == h {
-        image.into_rgba8()
-    } else {
-        image.crop_imm((w - n) / 2, (h - n) / 2, n, n).into_rgba8()
-    };
-    // Filter in premultiplied space to keep transparent pixels out of the edges.
-    for p in src.pixels_mut() {
-        let a = p[3];
-        if a != 255 {
-            for c in &mut p.0[..3] {
-                *c = mul(*c, a);
-            }
-        }
-    }
-    let mut result = imageops::resize(&src, side, side, imageops::FilterType::Triangle);
+fn resize_cover(src: &RgbaImage, side: u32) -> Option<RgbaImage> {
+    let mut result = imageops::resize(src, side, side, imageops::FilterType::Triangle);
     let mut visible = false;
     for p in result.pixels_mut() {
         let a = p[3] as u32;

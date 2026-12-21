@@ -1,4 +1,5 @@
 // Read-only GSMTC monitor. No WinRT objects cross the UI boundary.
+use music_overlay::artwork::{self, Artwork, MAX_BYTES as MAX_ART};
 use std::{
     sync::{Arc, Condvar, Mutex, MutexGuard},
     thread,
@@ -16,7 +17,7 @@ use windows::{
     core::RuntimeType,
 };
 
-/// The raw app ID, text, seconds (zero if unavailable) and encoded thumbnail.
+/// The raw app ID, text, seconds (zero if unavailable) and decoded thumbnail.
 /// A default snapshot clears the previous track.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
@@ -27,7 +28,7 @@ pub struct Snapshot {
     pub playing: bool,
     pub position: f64,
     pub duration: f64,
-    pub art: Option<Arc<[u8]>>,
+    pub art: Option<Artwork>,
 }
 
 impl Snapshot {
@@ -40,7 +41,6 @@ const RESCAN: Duration = Duration::from_secs(3);
 const TICK: Duration = Duration::from_secs(1);
 const EXPIRE: Duration = Duration::from_secs(7);
 const IO_TIMEOUT: Duration = Duration::from_millis(1500);
-const MAX_ART: u64 = 4 * 1024 * 1024;
 const SCAN: u8 = 1;
 const MEDIA: u8 = 2;
 const CLOCK: u8 = 4;
@@ -514,20 +514,14 @@ impl Selected {
                 self.retry = ArtRetry::default();
             }
             // Publish text first. A delayed cover must never hold up a new title.
-            if changed
-                || media_changed
-                || retry
-                || (request.events & MANUAL != 0 && next.art.is_none())
-            {
+            if changed || media_changed || retry || request.events & MANUAL != 0 {
                 shared.publish(request, next.clone());
                 let art = props
                     .Thumbnail()
                     .ok()
                     .and_then(|reference| thumbnail(shared, request, &reference));
-                self.retry.record(Instant::now(), art.is_some());
-                if art.is_some() && art != next.art {
-                    next.art = art;
-                }
+                self.retry
+                    .accept(&mut next.art, art.as_deref(), Instant::now());
             }
         }
         if !next.has_media() {
@@ -558,6 +552,16 @@ struct ArtRetry {
 }
 
 impl ArtRetry {
+    fn accept(&mut self, current: &mut Option<Artwork>, bytes: Option<&[u8]>, now: Instant) {
+        // A successful stream read may contain a truncated image. Only a
+        // usable image completes a retry or replaces the same track's cover.
+        let image = bytes.and_then(artwork::decode);
+        self.record(now, image.is_some());
+        if image.is_some() && image != *current {
+            *current = image;
+        }
+    }
+
     fn record(&mut self, now: Instant, success: bool) {
         if success {
             *self = Self::default();
@@ -577,19 +581,23 @@ fn thumbnail(
     shared: &Shared,
     request: Request,
     reference: &IRandomAccessStreamReference,
-) -> Option<Arc<[u8]>> {
+) -> Option<Vec<u8>> {
     // Prioritize a new track or a session change over an in-flight image.
     let stream = complete!(shared, request, reference.OpenReadAsync(), SCAN | MEDIA);
     let result = (|| {
         let size = art_size(stream.Size().ok()?)?;
-        let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
+        // The Python provider read the stream directly. Some providers only
+        // expose a separate input stream at offset zero.
+        let reader = DataReader::CreateDataReader(&stream)
+            .or_else(|_| DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?))
+            .ok()?;
         let bytes = (|| {
             if complete!(shared, request, reader.LoadAsync(size), SCAN | MEDIA) != size {
                 return None;
             }
             let mut data = vec![0; size as usize];
             reader.ReadBytes(&mut data).ok()?;
-            Some(Arc::from(data))
+            Some(data)
         })();
         let _ = reader.Close();
         bytes

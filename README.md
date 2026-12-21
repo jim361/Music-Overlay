@@ -4,7 +4,7 @@ Windows에서 게임이나 작업 화면 위에 현재 곡을 띄웁니다. Spot
 
 A native Windows now-playing card for borderless games and desktop work. It uses Windows media sessions and leaves playback controls to the player.
 
-![한영 곡명과 재생 시간 예시](docs/images/overlay.png)
+![표지와 현재 곡을 표시한 예시](docs/images/artwork.png)
 
 [한국어 사용법](README.ko.md) · [English guide](README.en.md) · [개발 현황](docs/ROADMAP.md) · [빌드와 검증](docs/RELEASE.md)
 

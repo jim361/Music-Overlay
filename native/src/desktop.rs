@@ -249,7 +249,7 @@ impl Desktop {
             playing: t.playing,
             position,
             duration: t.duration,
-            art: t.art.as_deref(),
+            art: t.art.as_ref(),
         };
         let dpi = self.shell.dpi();
         let frame = self.renderer.draw(s, &content, dpi, elapsed);
