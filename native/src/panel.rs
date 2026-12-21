@@ -41,6 +41,7 @@ pub(super) mod id {
     pub const LAYOUT: i32 = 11;
     pub const STYLE: i32 = 12;
     pub const PRESETS: i32 = 13;
+    pub const EFFECTS: i32 = 14;
     pub const LANGUAGE: i32 = 20;
     pub const SOURCE: i32 = 21;
     pub const DISPLAY: i32 = 22;
@@ -65,11 +66,18 @@ pub(super) mod id {
     pub const TITLE_SIZE: i32 = 52;
     pub const DETAIL_SIZE: i32 = 53;
     pub const META_SIZE: i32 = 54;
+    pub const OUTLINE_COLOR: i32 = 58;
+    pub const SHADOW_COLOR: i32 = 59;
     pub const TITLE_COLOR: i32 = 60;
     pub const DETAIL_COLOR: i32 = 61;
     pub const META_COLOR: i32 = 62;
     pub const ACCENT: i32 = 63;
     pub const AUTO_ACCENT: i32 = 64;
+    pub const OUTLINE_WIDTH: i32 = 65;
+    pub const OUTLINE_AUTO: i32 = 66;
+    pub const SHADOW: i32 = 67;
+    pub const SHADOW_OPACITY: i32 = 68;
+    pub const SHADOW_DISTANCE: i32 = 69;
     pub const LIST: i32 = 70;
     pub const NAME: i32 = 71;
     pub const SAVE: i32 = 72;
@@ -156,7 +164,7 @@ impl Ui {
 
     fn show_page(&self, page: i32) {
         unsafe {
-            CheckRadioButton(self.hwnd, GENERAL, PRESETS, page);
+            CheckRadioButton(self.hwnd, GENERAL, EFFECTS, page);
             for c in &self.controls {
                 let show = c.page == ALWAYS || c.page == page;
                 ShowWindow(self.item(c.id), if show { SW_SHOWNA } else { SW_HIDE });
@@ -184,7 +192,7 @@ impl Ui {
         } else {
             id
         };
-        let edge = if matches!(id, SECONDS | MARGIN..=OPACITY | TITLE_SIZE..=META_SIZE | TITLE_COLOR..=ACCENT | LIST | NAME)
+        let edge = if matches!(id, SECONDS | MARGIN..=OPACITY | TITLE_SIZE..=META_SIZE | OUTLINE_COLOR..=ACCENT | SHADOW_OPACITY | SHADOW_DISTANCE | LIST | NAME)
         {
             WS_EX_CLIENTEDGE
         } else {
@@ -290,12 +298,32 @@ impl Ui {
         Ok(())
     }
 
+    fn color_input(&mut self, id: i32, y: i32) -> Result<(), String> {
+        self.add(
+            id,
+            w!("EDIT"),
+            WS_TABSTOP | (ES_AUTOHSCROLL | ES_CENTER) as u32,
+            [156, y, 55, 15],
+            EMPTY,
+        )?;
+        self.msg(id, EM_SETLIMITTEXT, 7, 0);
+        self.add(
+            SWATCH + id,
+            w!("STATIC"),
+            SS_NOTIFY | SS_SUNKEN,
+            [215, y, 16, 15],
+            EMPTY,
+        )?;
+        self.button(PICK + id, [236, y - 1, 48, 17], ("선택…", "Pick…"))
+    }
+
     fn build(&mut self) -> Result<(), String> {
-        for (id, text) in [
-            (GENERAL, ("일반", "General")),
-            (LAYOUT, ("레이아웃", "Layout")),
-            (STYLE, ("글꼴과 색", "Font && colors")),
-            (PRESETS, ("프리셋", "Presets")),
+        for (id, x, width, text) in [
+            (GENERAL, 12, 48, ("일반", "General")),
+            (LAYOUT, 64, 52, ("레이아웃", "Layout")),
+            (STYLE, 120, 66, ("글꼴과 색", "Font && colors")),
+            (EFFECTS, 190, 52, ("글자 효과", "Effects")),
+            (PRESETS, 246, 50, ("프리셋", "Presets")),
         ] {
             let first = if id == GENERAL {
                 WS_GROUP | WS_TABSTOP
@@ -306,7 +334,7 @@ impl Ui {
                 id,
                 w!("BUTTON"),
                 first | (BS_AUTORADIOBUTTON | BS_PUSHLIKE) as u32,
-                [12 + (id - GENERAL) * 72, 9, 68, 19],
+                [x, 9, width, 19],
                 text,
             )?;
         }
@@ -402,22 +430,7 @@ impl Ui {
             if id != ACCENT {
                 self.number(TITLE_SIZE + id - TITLE_COLOR, 94, y, 51)?;
             }
-            self.add(
-                id,
-                w!("EDIT"),
-                WS_TABSTOP | (ES_AUTOHSCROLL | ES_CENTER) as u32,
-                [156, y, 55, 15],
-                EMPTY,
-            )?;
-            self.msg(id, EM_SETLIMITTEXT, 7, 0);
-            self.add(
-                SWATCH + id,
-                w!("STATIC"),
-                SS_NOTIFY | SS_SUNKEN,
-                [215, y, 16, 15],
-                EMPTY,
-            )?;
-            self.button(PICK + id, [236, y - 1, 48, 17], ("선택…", "Pick…"))?;
+            self.color_input(id, y)?;
         }
         self.toggle(
             AUTO_ACCENT,
@@ -429,6 +442,38 @@ impl Ui {
                 "Use album art for the accent color",
             ),
         )?;
+
+        self.page = EFFECTS;
+        self.group(36, 81, ("글자 외곽선", "Text outline"))?;
+        self.label([24, 54, 110, 13], ("두께", "Thickness"))?;
+        self.combo(OUTLINE_WIDTH, 156, 51, 128)?;
+        self.toggle(
+            OUTLINE_AUTO,
+            24,
+            72,
+            260,
+            (
+                "글자 색에 따라 검정 또는 흰색 자동 선택",
+                "Choose black or white for each text color",
+            ),
+        )?;
+        self.label(
+            [24, 95, 125, 13],
+            ("직접 지정 (#RRGGBB)", "Custom color (#RRGGBB)"),
+        )?;
+        self.color_input(OUTLINE_COLOR, 92)?;
+
+        self.group(123, 84, ("글자 그림자", "Text shadow"))?;
+        self.toggle(SHADOW, 24, 138, 260, ("그림자 표시", "Show shadow"))?;
+        self.label(
+            [24, 160, 120, 13],
+            ("그림자 색 (#RRGGBB)", "Shadow color (#RRGGBB)"),
+        )?;
+        self.color_input(SHADOW_COLOR, 157)?;
+        self.label([24, 184, 63, 13], ("강도 (%)", "Opacity (%)"))?;
+        self.number(SHADOW_OPACITY, 90, 181, 49)?;
+        self.label([156, 184, 78, 13], ("거리 (px)", "Distance (px)"))?;
+        self.number(SHADOW_DISTANCE, 235, 181, 49)?;
 
         self.page = PRESETS;
         self.label([12, 41, 136, 12], ("프리셋 미리보기", "Preview a preset"))?;
@@ -555,7 +600,8 @@ fn range(id: i32) -> (i32, i32) {
         SECONDS => (1, 60),
         MARGIN => (0, 300),
         WIDTH => (180, 760),
-        OPACITY => (0, 100),
+        OPACITY | SHADOW_OPACITY => (0, 100),
+        SHADOW_DISTANCE => (1, 6),
         TITLE_SIZE => (9, 32),
         DETAIL_SIZE => (8, 28),
         META_SIZE => (8, 24),
@@ -563,8 +609,15 @@ fn range(id: i32) -> (i32, i32) {
     }
 }
 
-fn colors(s: &Settings) -> [u32; 4] {
-    [s.title_color, s.detail_color, s.meta_color, s.accent]
+fn colors(s: &Settings) -> [u32; 6] {
+    [
+        s.outline_color,
+        s.shadow_color,
+        s.title_color,
+        s.detail_color,
+        s.meta_color,
+        s.accent,
+    ]
 }
 
 fn color_ref(rgb: u32) -> u32 {
@@ -598,7 +651,7 @@ struct Panel {
     ui: Ui,
     send: Sender<Action>,
     draft: RefCell<Draft>,
-    swatches: Cell<[u32; 4]>,
+    swatches: Cell<[u32; 6]>,
     closed: Cell<bool>,
 }
 
@@ -638,6 +691,24 @@ impl Panel {
             }
             ui.msg(id, CB_SETCURSEL, selected, 0);
         }
+        ui.msg(OUTLINE_WIDTH, CB_RESETCONTENT, 0, 0);
+        for label in [
+            s.tr("끄기", "Off"),
+            "0.5 px",
+            "1 px",
+            "1.5 px",
+            "2 px",
+            "2.5 px",
+            "3 px",
+        ] {
+            ui.msg(
+                OUTLINE_WIDTH,
+                CB_ADDSTRING,
+                0,
+                wide(label).as_ptr() as isize,
+            );
+        }
+        ui.msg(OUTLINE_WIDTH, CB_SETCURSEL, s.outline_half_px as usize, 0);
         if let Some(i) = ui.fonts.iter().position(|f| *f == s.font) {
             ui.msg(FONT, CB_SETCURSEL, i, 0);
         }
@@ -653,6 +724,8 @@ impl Panel {
             (SCROLL, s.scroll),
             (ANIMATE, s.animate),
             (AUTO_ACCENT, s.auto_accent),
+            (OUTLINE_AUTO, s.outline_auto),
+            (SHADOW, s.shadow_enabled),
         ] {
             ui.check(id, checked);
         }
@@ -664,10 +737,12 @@ impl Panel {
             TITLE_SIZE,
             DETAIL_SIZE,
             META_SIZE,
+            SHADOW_OPACITY,
+            SHADOW_DISTANCE,
         ] {
             self.format_number(id, s);
         }
-        for id in TITLE_COLOR..=ACCENT {
+        for id in OUTLINE_COLOR..=ACCENT {
             self.format_color(id, s);
         }
         self.dependencies(s);
@@ -683,6 +758,8 @@ impl Panel {
             TITLE_SIZE => s.title_size,
             DETAIL_SIZE => s.detail_size,
             META_SIZE => s.meta_size,
+            SHADOW_OPACITY => s.shadow_opacity as i32,
+            SHADOW_DISTANCE => s.shadow_distance,
             _ => return,
         };
         self.ui.msg(SPIN + id, UDM_SETPOS32, 0, n as isize);
@@ -693,7 +770,7 @@ impl Panel {
         self.swatches.set(colors(s));
         self.ui.set(
             id,
-            &format!("#{:06X}", colors(s)[(id - TITLE_COLOR) as usize]),
+            &format!("#{:06X}", colors(s)[(id - OUTLINE_COLOR) as usize]),
         );
         unsafe {
             InvalidateRect(self.ui.item(SWATCH + id), null(), 1);
@@ -707,8 +784,19 @@ impl Panel {
         for id in [MARGIN, SPIN + MARGIN] {
             self.ui.enable(id, s.corner != "free");
         }
-        for id in [ACCENT, SWATCH + ACCENT, PICK + ACCENT] {
-            self.ui.enable(id, !s.auto_accent);
+        self.ui.enable(OUTLINE_AUTO, s.outline_half_px > 0);
+        for (id, enabled) in [
+            (ACCENT, !s.auto_accent),
+            (OUTLINE_COLOR, s.outline_half_px > 0 && !s.outline_auto),
+            (SHADOW_COLOR, s.shadow_enabled),
+        ] {
+            for control in [id, SWATCH + id, PICK + id] {
+                self.ui.enable(control, enabled);
+            }
+        }
+        for id in [SHADOW_OPACITY, SHADOW_DISTANCE] {
+            self.ui.enable(id, s.shadow_enabled);
+            self.ui.enable(SPIN + id, s.shadow_enabled);
         }
         // Keep at least one element visible, matching Settings::normalized.
         let visible = [
@@ -791,7 +879,7 @@ impl Panel {
         let mut cc = CHOOSECOLORW {
             lStructSize: size_of::<CHOOSECOLORW>() as u32,
             hwndOwner: self.ui.hwnd,
-            rgbResult: color_ref(colors(&d.settings)[(id - TITLE_COLOR) as usize]),
+            rgbResult: color_ref(colors(&d.settings)[(id - OUTLINE_COLOR) as usize]),
             lpCustColors: d.palette.as_mut_ptr(),
             Flags: CC_FULLOPEN | CC_RGBINIT,
             ..Default::default()
@@ -816,7 +904,7 @@ impl Panel {
                     DestroyWindow(ui.hwnd);
                 }
             }
-            (GENERAL..=PRESETS, BN_CLICKED) => ui.show_page(id),
+            (GENERAL..=EFFECTS, BN_CLICKED) => ui.show_page(id),
             (STARTUP, BN_CLICKED) => self.emit(Action::Startup(ui.checked(id))),
             (NAME, EN_CHANGE) => self.preset_buttons(d),
             (SAVE | DELETE, BN_CLICKED) => self.edit_preset(id, d),
@@ -835,8 +923,17 @@ impl Panel {
                 self.refresh(d);
                 self.emit(Action::Preview(d.settings.clone()));
             }
-            (TITLE_COLOR..=ACCENT, EN_KILLFOCUS) => self.format_color(id, &d.settings),
-            (SECONDS | MARGIN | WIDTH | OPACITY | TITLE_SIZE..=META_SIZE, EN_KILLFOCUS) => {
+            (OUTLINE_COLOR..=ACCENT, EN_KILLFOCUS) => self.format_color(id, &d.settings),
+            (
+                SECONDS
+                | MARGIN
+                | WIDTH
+                | OPACITY
+                | TITLE_SIZE..=META_SIZE
+                | SHADOW_OPACITY
+                | SHADOW_DISTANCE,
+                EN_KILLFOCUS,
+            ) => {
                 self.format_number(id, &d.settings);
             }
             _ => {
@@ -875,7 +972,21 @@ impl Panel {
                     }
                 }
             }
-            (SECONDS | MARGIN | WIDTH | OPACITY | TITLE_SIZE..=META_SIZE, EN_CHANGE) => {
+            (OUTLINE_WIDTH, CBN_SELCHANGE) => {
+                if let n @ 0..=6 = ui.msg(id, CB_GETCURSEL, 0, 0) {
+                    s.outline_half_px = n as u32;
+                }
+            }
+            (
+                SECONDS
+                | MARGIN
+                | WIDTH
+                | OPACITY
+                | TITLE_SIZE..=META_SIZE
+                | SHADOW_OPACITY
+                | SHADOW_DISTANCE,
+                EN_CHANGE,
+            ) => {
                 let (min, max) = range(id);
                 let Ok(n) = ui.text(id).parse::<i32>() else {
                     return;
@@ -889,10 +1000,12 @@ impl Panel {
                     TITLE_SIZE => s.title_size = n,
                     DETAIL_SIZE => s.detail_size = n,
                     META_SIZE => s.meta_size = n,
+                    SHADOW_OPACITY => s.shadow_opacity = n as u32,
+                    SHADOW_DISTANCE => s.shadow_distance = n,
                     _ => {}
                 }
             }
-            (TITLE_COLOR..=ACCENT, EN_CHANGE) => {
+            (OUTLINE_COLOR..=ACCENT, EN_CHANGE) => {
                 if let Some(rgb) = parse_color(&ui.text(id)) {
                     set_color(s, id, rgb);
                     self.swatches.set(colors(s));
@@ -913,11 +1026,13 @@ impl Panel {
                 SCROLL => s.scroll = ui.checked(id),
                 ANIMATE => s.animate = ui.checked(id),
                 AUTO_ACCENT => s.auto_accent = ui.checked(id),
+                OUTLINE_AUTO => s.outline_auto = ui.checked(id),
+                SHADOW => s.shadow_enabled = ui.checked(id),
                 _ => {
                     // Both the swatch and its adjacent keyboard-accessible button
                     // open the same color picker (STN_CLICKED == BN_CLICKED).
                     let color = id - if id >= PICK { PICK } else { SWATCH };
-                    if (TITLE_COLOR..=ACCENT).contains(&color)
+                    if (OUTLINE_COLOR..=ACCENT).contains(&color)
                         && let Some(rgb) = self.choose_color(color, d)
                     {
                         set_color(&mut d.settings, color, rgb);
@@ -932,6 +1047,8 @@ impl Panel {
 
 fn set_color(s: &mut Settings, id: i32, rgb: u32) {
     match id {
+        OUTLINE_COLOR => s.outline_color = rgb,
+        SHADOW_COLOR => s.shadow_color = rgb,
         TITLE_COLOR => s.title_color = rgb,
         DETAIL_COLOR => s.detail_color = rgb,
         META_COLOR => s.meta_color = rgb,
@@ -980,8 +1097,8 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         }
         WM_CTLCOLORSTATIC => unsafe {
             let id = GetDlgCtrlID(l as HWND);
-            if (SWATCH + TITLE_COLOR..=SWATCH + ACCENT).contains(&id) {
-                let rgb = panel.swatches.get()[(id - SWATCH - TITLE_COLOR) as usize];
+            if (SWATCH + OUTLINE_COLOR..=SWATCH + ACCENT).contains(&id) {
+                let rgb = panel.swatches.get()[(id - SWATCH - OUTLINE_COLOR) as usize];
                 SetBkColor(w as HDC, color_ref(rgb));
                 SetDCBrushColor(w as HDC, color_ref(rgb));
                 GetStockObject(DC_BRUSH) as isize

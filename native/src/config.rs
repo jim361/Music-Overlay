@@ -29,6 +29,13 @@ pub struct Settings {
     pub title_color: u32, // 0xRRGGBB
     pub detail_color: u32,
     pub meta_color: u32,
+    pub outline_half_px: u32, // 0..6, in half-pixel steps
+    pub outline_auto: bool,
+    pub outline_color: u32,
+    pub shadow_enabled: bool,
+    pub shadow_color: u32,
+    pub shadow_opacity: u32,
+    pub shadow_distance: i32,
     pub accent: u32,
     pub auto_accent: bool,
     pub scroll: bool,
@@ -64,6 +71,13 @@ impl Default for Settings {
             title_color: 0xf4f6fa,
             detail_color: 0xbfc6d3,
             meta_color: 0x99a4b5,
+            outline_half_px: 3,
+            outline_auto: true,
+            outline_color: 0,
+            shadow_enabled: false,
+            shadow_color: 0,
+            shadow_opacity: 65,
+            shadow_distance: 2,
             accent: 0xfcd535,
             auto_accent: false,
             scroll: false,
@@ -109,6 +123,9 @@ impl Settings {
         self.title_size = self.title_size.clamp(9, 32);
         self.detail_size = self.detail_size.clamp(8, 28);
         self.meta_size = self.meta_size.clamp(8, 24);
+        self.outline_half_px = self.outline_half_px.min(6);
+        self.shadow_opacity = self.shadow_opacity.min(100);
+        self.shadow_distance = self.shadow_distance.clamp(1, 6);
         if self.font.trim().is_empty()
             || self.font.contains('\0')
             || self.font.encode_utf16().count() > 31
@@ -119,6 +136,8 @@ impl Settings {
             &mut self.title_color,
             &mut self.detail_color,
             &mut self.meta_color,
+            &mut self.outline_color,
+            &mut self.shadow_color,
             &mut self.accent,
         ] {
             *color &= 0xffffff;
@@ -151,6 +170,8 @@ impl Settings {
                 s.locked = true;
                 s.hide_idle = true;
                 s.width = 240;
+                s.opacity = 0;
+                s.title_color = 0xffffff;
                 s.show_time = false;
                 s.show_progress = false;
                 s.auto_accent = true;
@@ -324,6 +345,34 @@ mod tests {
         assert_eq!(s.accent, 0xabcdef);
         assert_eq!(s.display, "on_change");
     }
+    #[test]
+    fn existing_transparent_cards_get_automatic_outlines_without_recolouring() {
+        let old = r#"{"active":{"opacity":0,"title_color":987135,"font":"Arial Black"},
+            "custom":{"old":{"opacity":0,"detail_color":16777215}}}"#;
+        let store: Store = serde_json::from_str(old).unwrap();
+        let s = store.active;
+        assert_eq!((s.opacity, s.title_color), (0, 0x0f0fff));
+        assert_eq!(s.font, "Arial Black");
+        for profile in [&s, &store.custom["old"]] {
+            assert!(profile.outline_auto && !profile.shadow_enabled);
+            assert_eq!(profile.outline_half_px, 3);
+        }
+        let s = Settings {
+            outline_half_px: 999,
+            outline_color: 0xff224466,
+            shadow_color: 0xffaabbcc,
+            shadow_opacity: 300,
+            shadow_distance: -1,
+            ..s
+        }
+        .normalized();
+        assert_eq!(
+            (s.outline_half_px, s.shadow_opacity, s.shadow_distance),
+            (6, 100, 1)
+        );
+        assert_eq!((s.outline_color, s.shadow_color), (0x224466, 0xaabbcc));
+    }
+
     #[test]
     fn guardrails() {
         let s = Settings {

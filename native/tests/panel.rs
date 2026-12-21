@@ -264,6 +264,84 @@ fn preview_fields_and_apply_in_order() {
 }
 
 #[test]
+fn text_effects_preview_colors_limits_presets_and_apply() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Dialog::open(Settings::default(), false);
+    d.click(EFFECTS);
+    assert_ne!(unsafe { IsWindowVisible(d.item(OUTLINE_WIDTH)) }, 0);
+    assert_eq!(d.text(OUTLINE_WIDTH), "1.5 px");
+    assert!(!d.enabled(OUTLINE_COLOR) && !d.enabled(PICK + OUTLINE_COLOR));
+    assert!(!d.enabled(SHADOW_COLOR) && !d.enabled(SHADOW_DISTANCE));
+    d.combo(OUTLINE_WIDTH, 0);
+    assert_eq!(d.preview().outline_half_px, 0);
+    assert!(!d.enabled(OUTLINE_AUTO));
+    d.combo(OUTLINE_WIDTH, 5);
+    assert_eq!(d.preview().outline_half_px, 5);
+    d.click(OUTLINE_AUTO);
+    assert!(!d.preview().outline_auto);
+    assert!(d.enabled(OUTLINE_COLOR) && d.enabled(PICK + OUTLINE_COLOR));
+    d.edit(OUTLINE_COLOR, "#15D3FE");
+    assert_eq!(d.preview().outline_color, 0x15d3fe);
+    d.edit(OUTLINE_COLOR, "#123");
+    d.command(OUTLINE_COLOR, EN_KILLFOCUS);
+    d.quiet();
+    assert_eq!(d.text(OUTLINE_COLOR), "#15D3FE");
+    d.click(SHADOW);
+    assert!(d.preview().shadow_enabled);
+    assert!(d.enabled(SWATCH + SHADOW_COLOR) && d.enabled(SPIN + SHADOW_DISTANCE));
+    d.edit(SHADOW_COLOR, "fe1344");
+    assert_eq!(d.preview().shadow_color, 0xfe1344);
+    d.edit(SHADOW_OPACITY, "150");
+    assert_eq!(d.preview().shadow_opacity, 100);
+    d.edit(SHADOW_DISTANCE, "9");
+    assert_eq!(d.preview().shadow_distance, 6);
+    d.click(GENERAL);
+    d.combo(LANGUAGE, 1);
+    let expected = d.preview();
+    d.click(EFFECTS);
+    assert_eq!(d.text(EFFECTS), "Effects");
+    assert_eq!(d.text(OUTLINE_WIDTH), "2.5 px");
+    assert_eq!(d.text(SHADOW_COLOR), "#FE1344");
+    d.click(PRESETS);
+    d.edit(NAME, "Contrast");
+    d.click(SAVE);
+    assert!(matches!(d.action(), Action::SavePreset(_, s) if s == expected));
+    d.select(0);
+    let gaming = d.preview();
+    assert_eq!((gaming.opacity, gaming.title_color), (0, 0xffffff));
+    d.select(3);
+    assert_eq!(d.preview(), expected);
+    d.click(IDOK);
+    let Action::Apply(applied) = d.action() else {
+        panic!("expected Apply");
+    };
+    assert_eq!(applied, expected);
+    d.closed();
+
+    let path = std::env::temp_dir().join(format!("overlay-effects-{}.json", std::process::id()));
+    let store = Store {
+        active: applied,
+        ..Store::default()
+    };
+    store.save(&path).unwrap();
+    let restored = Store::load(&path).unwrap().active;
+    assert_eq!(restored, expected);
+    let reopened = Dialog::open(restored, false);
+    reopened.click(EFFECTS);
+    assert_eq!(reopened.text(OUTLINE_WIDTH), "2.5 px");
+    assert_eq!(reopened.text(OUTLINE_COLOR), "#15D3FE");
+    assert_eq!(reopened.text(SHADOW_COLOR), "#FE1344");
+    assert_eq!(reopened.text(SHADOW_OPACITY), "100");
+    assert_eq!(reopened.text(SHADOW_DISTANCE), "6");
+    reopened.click(SHADOW);
+    assert!(!reopened.preview().shadow_enabled);
+    reopened.click(IDCANCEL);
+    reopened.closed();
+    assert_eq!(Store::load(&path).unwrap().active, expected);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn presets_are_updated_locally_and_reset_preserves_startup() {
     let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
     let d = Dialog::open(Settings::default(), true);

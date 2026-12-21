@@ -28,6 +28,7 @@ fn blank() -> Settings {
         show_time: false,
         show_progress: false,
         opacity: 0,
+        outline_half_px: 0,
         ..Settings::default()
     }
 }
@@ -275,6 +276,89 @@ fn localized_idle_alignment_and_independent_text_colours() {
 }
 
 #[test]
+fn automatic_outline_selects_the_contrast_for_each_line_and_preserves_fills() {
+    let mut r = Renderer::new();
+    for (title, details, time, color, rim) in [
+        (true, false, false, 0x0f0fff, 0xffffff),
+        (false, true, false, 0xffffff, 0x000000),
+        (false, false, true, 0x000000, 0xffffff),
+        (true, false, false, 0xffe000, 0x000000),
+    ] {
+        let mut s = Settings {
+            show_title: title,
+            show_details: details,
+            show_time: time,
+            title_color: color,
+            detail_color: color,
+            meta_color: color,
+            ..blank()
+        };
+        let plain = r.draw(&s, &track(), 96, 0);
+        s.outline_half_px = 3;
+        let auto = r.draw(&s, &track(), 96, 0);
+        check(&auto);
+        assert!(auto.bgra != plain.bgra);
+        s.outline_auto = false;
+        s.outline_color = rim;
+        assert!(auto.bgra == r.draw(&s, &track(), 96, 0).bgra);
+        s.outline_color = 0x25bc75;
+        let manual = r.draw(&s, &track(), 96, 0);
+        assert!(manual.bgra != auto.bgra);
+        assert!(pixels(&manual).any(|p| p == [0x75, 0xbc, 0x25, 255]));
+        for (base, painted) in pixels(&plain).zip(pixels(&manual)) {
+            if base[3] == 255 {
+                assert_eq!(base, painted);
+            }
+        }
+        s.outline_half_px = 0;
+        assert!(plain.bgra == r.draw(&s, &track(), 96, 0).bgra);
+    }
+}
+
+#[test]
+fn outline_steps_and_shadow_follow_dpi_without_moving_the_text() {
+    let mut r = Renderer::new();
+    for dpi in [96, 144, 192] {
+        let mut s = Settings {
+            show_title: true,
+            title_color: 0xffffff,
+            shadow_color: 0xff0000,
+            shadow_opacity: 50,
+            shadow_distance: 6,
+            align: "right".into(),
+            ..blank()
+        };
+        let mut coverage = 0;
+        for step in 0..=6 {
+            s.outline_half_px = step;
+            let base = r.draw(&s, &track(), dpi, 0);
+            check(&base);
+            let sum: u64 = pixels(&base).map(|p| u64::from(p[3])).sum();
+            assert!(sum > coverage);
+            coverage = sum;
+            s.shadow_enabled = true;
+            let shadow = r.draw(&s, &track(), dpi, 0);
+            check(&shadow);
+            let offset = 6 * dpi as i32 / 96;
+            let mut samples = 0;
+            for (i, p) in pixels(&base).enumerate().filter(|(_, p)| p[3] == 255) {
+                let (x, y) = (i as i32 % base.width, i as i32 / base.width);
+                assert_eq!(pixel(&shadow, x, y), p);
+                if pixel(&base, x + offset, y + offset)[3] == 0 {
+                    assert_eq!(pixel(&shadow, x + offset, y + offset), [0, 0, 128, 128]);
+                    samples += 1;
+                }
+            }
+            assert!(samples > 0);
+            s.shadow_opacity = 0;
+            assert!(r.draw(&s, &track(), dpi, 0).bgra == base.bgra);
+            s.shadow_opacity = 50;
+            s.shadow_enabled = false;
+        }
+    }
+}
+
+#[test]
 fn scroll_only_changes_long_playing_titles() {
     let mut renderer = Renderer::new();
     let mut s = Settings {
@@ -297,6 +381,18 @@ fn scroll_only_changes_long_playing_titles() {
     for y in 0..moved.height {
         assert_eq!(pixel(&moved, 11, y), [0; 4]);
         assert_eq!(pixel(&moved, 192, y), [0; 4]);
+    }
+    let effects = Settings {
+        outline_half_px: 6,
+        shadow_enabled: true,
+        shadow_distance: 6,
+        ..s.clone()
+    };
+    let scrolling = renderer.draw(&effects, &song, 96, 3500);
+    check(&scrolling);
+    for y in 0..scrolling.height {
+        assert_eq!(pixel(&scrolling, 11, y), [0; 4]);
+        assert_eq!(pixel(&scrolling, 192, y), [0; 4]);
     }
     song.playing = false;
     assert!(fixed.bgra == renderer.draw(&s, &song, 96, 3500).bgra);
@@ -386,6 +482,26 @@ fn preview() {
     };
     s.auto_accent = true;
     save("cover", &s, &song, 192, 0);
+    let mut effects = Settings {
+        opacity: 0,
+        title_color: 0x0f0fff,
+        detail_color: 0xffffff,
+        meta_color: 0xffffff,
+        font: "Arial Black".into(),
+        title_size: 15,
+        detail_size: 11,
+        meta_size: 11,
+        width: 250,
+        ..s.clone()
+    };
+    save("effects", &effects, &song, 96, 0);
+    save("effects-2x", &effects, &song, 192, 0);
+    effects.shadow_enabled = true;
+    effects.shadow_color = 0x461249;
+    effects.outline_auto = false;
+    effects.outline_color = 0x101024;
+    effects.title_color = 0xffe689;
+    save("shadow", &effects, &song, 192, 0);
     save(
         "album",
         &Settings {

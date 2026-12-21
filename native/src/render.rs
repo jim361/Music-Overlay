@@ -140,6 +140,8 @@ impl Renderer {
             "right" => (width - w).max(0),
             _ => 0,
         };
+        let stroke = (s.outline_half_px.min(6) * dpi as u32 * 128 / 96) as u16;
+        let mut labels = [None; 4];
         for (i, &(visible, text, size, color)) in rows.iter().enumerate() {
             if visible && !text.is_empty() {
                 let style = Style {
@@ -148,23 +150,20 @@ impl Renderer {
                     bold: i == 0,
                     scroll: i == 0 && s.scroll && content.playing,
                     fit: false,
+                    stroke,
                 };
                 let mask = self.lines[i].prepare(text, &s.font, style);
                 let offset = scroll_offset(mask.width - width, elapsed_ms, px(32));
-                mask.paint(
-                    &mut frame,
-                    x + align(mask.width),
-                    top + offsets[i],
+                labels[i] = Some(Label {
+                    x: x + align(mask.width),
+                    y: top + offsets[i],
                     offset,
                     width,
                     color,
-                );
+                });
             }
         }
 
-        if bottom == 0 {
-            return frame;
-        }
         let duration = content.duration;
         let known = duration.is_finite() && duration > 0.0;
         let mut position = content.position;
@@ -173,7 +172,7 @@ impl Renderer {
         }
         let y = top + stack - bottom;
         let mut bar_width = width;
-        if s.show_time {
+        if bottom > 0 && s.show_time {
             let time = format!(
                 "{} / {}",
                 clock(position),
@@ -189,6 +188,7 @@ impl Renderer {
                 bold: false,
                 scroll: false,
                 fit: true,
+                stroke,
             };
             let mask = self.lines[3].prepare(&time, &s.font, style);
             let left = if s.show_progress {
@@ -196,10 +196,48 @@ impl Renderer {
             } else {
                 align(mask.width)
             };
-            mask.paint(&mut frame, x + left, y, 0, mask.width, s.meta_color);
+            labels[3] = Some(Label {
+                x: x + left,
+                y,
+                offset: 0,
+                width: mask.width,
+                color: s.meta_color,
+            });
             bar_width = left - px(10);
         }
-        if s.show_progress {
+        // Draw all shadows behind all outlines, and keep every fill on top
+        // even when a long shadow extends into the next line.
+        let visible = self
+            .lines
+            .iter()
+            .zip(labels)
+            .filter_map(|(line, label)| label.map(|label| (line, label)));
+        if s.shadow_enabled && s.shadow_opacity > 0 {
+            let shift = px(s.shadow_distance.clamp(1, 6));
+            let strength = ((s.shadow_opacity.min(100) * 255 + 50) / 100) as u8;
+            for (line, label) in visible.clone() {
+                let silhouette = if stroke == 0 {
+                    &line.mask
+                } else {
+                    &line.outline
+                };
+                silhouette.paint(&mut frame, label, shift, s.shadow_color, strength);
+            }
+        }
+        if stroke > 0 {
+            for (line, label) in visible.clone() {
+                let color = if s.outline_auto {
+                    contrast_color(label.color)
+                } else {
+                    s.outline_color
+                };
+                line.outline.paint(&mut frame, label, 0, color, 255);
+            }
+        }
+        for (line, label) in visible {
+            line.mask.paint(&mut frame, label, 0, label.color, 255);
+        }
+        if bottom > 0 && s.show_progress {
             let ratio = if known && position.is_finite() {
                 (position / duration).clamp(0.0, 1.0)
             } else {
@@ -219,6 +257,21 @@ impl Renderer {
         }
         frame
     }
+}
+
+// The black and white contrast ratios meet at relative luminance sqrt(0.0525) - 0.05.
+fn contrast_color(rgb: u32) -> u32 {
+    let linear = |v: u8| {
+        let v = v as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let [_, r, g, b] = rgb.to_be_bytes();
+    let luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    if luminance < 0.17913 { 0xffffff } else { 0 }
 }
 
 fn clock(seconds: f64) -> String {
@@ -467,6 +520,16 @@ struct Style {
     bold: bool,
     scroll: bool,
     fit: bool,
+    stroke: u16, // physical radius in units of 1/256 px
+}
+
+#[derive(Clone, Copy)]
+struct Label {
+    x: i32,
+    y: i32,
+    offset: i32,
+    width: i32,
+    color: u32,
 }
 
 #[derive(Default)]
@@ -475,6 +538,7 @@ struct Line {
     face: String,
     style: Style,
     mask: Mask,
+    outline: Mask,
 }
 
 impl Line {
@@ -490,6 +554,7 @@ impl Line {
                 .map(|c| if c < 32 { 32 } else { c })
                 .collect();
             self.mask = rasterize(&wide, face, style).unwrap_or_default();
+            self.outline = self.mask.expanded(style.stroke);
         }
         &self.mask
     }
@@ -498,30 +563,96 @@ impl Line {
 #[derive(Default)]
 struct Mask {
     width: i32,
+    pad: i32,
     alpha: Vec<u8>,
 }
 
 impl Mask {
-    fn paint(&self, frame: &mut Frame, x: i32, y: i32, offset: i32, width: i32, color: u32) {
+    // A two-pass distance transform spreads the anti-aliased glyph coverage.
+    // Cost is linear in the mask area, even at high DPI. Keep only the 8-bit result.
+    fn expanded(&self, radius: u16) -> Self {
+        if radius == 0 || self.width == 0 {
+            return Self::default();
+        }
+        let pad = radius.div_ceil(256) as usize + 1;
+        let w = self.width as usize + 2 * pad;
+        let h = self.alpha.len() / self.width as usize + 2 * pad;
+        let mut distance = vec![u16::MAX / 2; w * h];
+        for (y, row) in self.alpha.chunks_exact(self.width as usize).enumerate() {
+            let start = (y + pad) * w + pad;
+            for (x, &coverage) in row.iter().enumerate() {
+                if coverage > 0 {
+                    distance[start + x] = u16::from(255 - coverage);
+                }
+            }
+        }
+        // One unused border pixel permits all four neighbours in each scan.
+        // The centre-to-centre distances are 1 and sqrt(2) in 8.8 fixed point.
+        for y in 1..h - 1 {
+            for i in (y * w + 1)..((y + 1) * w - 1) {
+                distance[i] = distance[i]
+                    .min(distance[i - 1].min(distance[i - w]) + 256)
+                    .min(distance[i - w - 1].min(distance[i - w + 1]) + 362);
+            }
+        }
+        for y in (1..h - 1).rev() {
+            for i in ((y * w + 1)..((y + 1) * w - 1)).rev() {
+                distance[i] = distance[i]
+                    .min(distance[i + 1].min(distance[i + w]) + 256)
+                    .min(distance[i + w - 1].min(distance[i + w + 1]) + 362);
+            }
+        }
+        let alpha = distance
+            .into_iter()
+            .map(|d| (radius + 255).saturating_sub(d).min(255) as u8)
+            .collect();
+        Self {
+            width: w as i32,
+            pad: pad as i32,
+            alpha,
+        }
+    }
+
+    fn paint(&self, frame: &mut Frame, label: Label, shift: i32, color: u32, strength: u8) {
         if self.width == 0 {
             return;
         }
-        let fade = (self.alpha.len() as i32 / self.width / 2).max(1);
+        let Label {
+            x,
+            y,
+            offset,
+            width,
+            ..
+        } = label;
+        let fade = (self.alpha.len() as i32 / self.width / 2 - self.pad).max(1);
+        let scrolling_left = offset > 0;
+        let scrolling_right = offset + width < self.width - 2 * self.pad;
+        // Keep a stationary edge's full outline. Moving edges share one clip
+        // and fade in screen coordinates across all three layers.
+        let left = if scrolling_left { x } else { 0 };
+        let right = if scrolling_right {
+            x + width
+        } else {
+            frame.width
+        };
+        let origin = x - offset - self.pad + shift;
+        let start = (left - origin).clamp(0, self.width) as usize;
+        let end = (right - origin).clamp(0, self.width) as usize;
         for (dy, row) in self.alpha.chunks_exact(self.width as usize).enumerate() {
-            for (dx, &alpha) in row[offset as usize..]
-                .iter()
-                .take(width as usize)
-                .enumerate()
-            {
+            let py = y + dy as i32 - self.pad + shift;
+            if !(0..frame.height).contains(&py) {
+                continue;
+            }
+            for (dx, &alpha) in row[start..end].iter().enumerate() {
                 if alpha != 0 {
-                    let dx = dx as i32;
-                    let mut a = alpha;
-                    if offset > 0 && dx < fade {
-                        a = (a as i32 * dx / fade) as u8;
-                    } else if offset + width < self.width && width - dx <= fade {
-                        a = (a as i32 * (width - dx - 1) / fade) as u8;
+                    let px = origin + (start + dx) as i32;
+                    let mut a = mul(alpha, strength);
+                    if scrolling_left && px - left < fade {
+                        a = (a as i32 * (px - left) / fade) as u8;
+                    } else if scrolling_right && right - px <= fade {
+                        a = (a as i32 * (right - px - 1) / fade) as u8;
                     }
-                    frame.over(x + dx, y + dy as i32, color, a);
+                    frame.over(px, py, color, a);
                 }
             }
         }
@@ -676,6 +807,7 @@ fn rasterize(text: &[u16], face: &str, style: Style) -> Option<Mask> {
         };
         Some(Mask {
             width: width / sample,
+            pad: 0,
             alpha,
         })
     }

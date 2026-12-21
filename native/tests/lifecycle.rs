@@ -102,8 +102,19 @@ fn packaged_preview_cancel_apply_and_restart() {
         assert_eq!(unsafe { SendMessageW(list, LB_SETCURSEL, 2, 0) }, 2);
         post(dlg, WM_COMMAND, 70 | ((LBN_SELCHANGE as usize) << 16));
     };
+    let customize_effects = |dlg| unsafe {
+        // Use the actual dialog controls in the isolated child process.
+        post(dlg, WM_COMMAND, 14);
+        let thickness = GetDlgItem(dlg, 65);
+        wait_for(|| IsWindowVisible(thickness) != 0);
+        assert_eq!(SendMessageW(thickness, CB_SETCURSEL, 4, 0), 4);
+        post(dlg, WM_COMMAND, 65 | ((CBN_SELCHANGE as usize) << 16));
+        post(GetDlgItem(dlg, 66), BM_CLICK, 0);
+        post(GetDlgItem(dlg, 67), BM_CLICK, 0);
+    };
     select_minimal(dlg);
     wait_for(|| width(card) < initial);
+    customize_effects(dlg);
     post(dlg, WM_COMMAND, IDCANCEL as usize);
     wait_for(|| width(card) == initial && unsafe { IsWindow(dlg) == 0 });
     assert!(!path.exists());
@@ -113,13 +124,21 @@ fn packaged_preview_cancel_apply_and_restart() {
     wait_for(|| unsafe { IsWindowVisible(dlg) != 0 });
     select_minimal(dlg);
     wait_for(|| width(card) < initial);
+    customize_effects(dlg);
     let expected = width(card);
     post(dlg, WM_COMMAND, IDOK as usize);
     wait_for(|| path.exists() && unsafe { IsWindow(dlg) == 0 });
-    assert_eq!(Store::load(&path).unwrap().active.width, 210);
+    let saved = Store::load(&path).unwrap().active;
+    assert_eq!((saved.width, saved.outline_half_px), (210, 4));
+    assert!(saved.shadow_enabled && !saved.outline_auto);
     close(&mut child, card);
     let (mut child, card, dlg) = start();
     wait_for(|| width(card) == expected);
+    unsafe {
+        assert_eq!(SendMessageW(GetDlgItem(dlg, 65), CB_GETCURSEL, 0, 0), 4);
+        assert_eq!(SendMessageW(GetDlgItem(dlg, 66), BM_GETCHECK, 0, 0), 0);
+        assert_eq!(SendMessageW(GetDlgItem(dlg, 67), BM_GETCHECK, 0, 0), 1);
+    }
     post(dlg, WM_CLOSE, 0);
     wait_for(|| unsafe { IsWindow(dlg) == 0 });
     post(card, WM_HOTKEY, 0x4d4f);

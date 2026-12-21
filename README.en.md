@@ -12,7 +12,7 @@ Start Spotify or play media in a browser. Right-click the card or tray icon to o
 
 | Preset | What appears |
 |---|---|
-| Gaming | A five-second notification in the upper right, locked and click-through |
+| Gaming | A five-second notification in the upper right with a transparent background, a white title and a 1.5 px black outline. Locked and click-through. |
 | Desktop | A persistent card with artwork, title, artist, album, time and progress |
 | Minimal | Cover and title while playing |
 
@@ -25,6 +25,10 @@ Start Spotify or play media in a browser. Right-click the card or tray icon to o
 - Use Refresh to reload metadata and artwork or Quit to stop the background app.
 
 ## Appearance
+
+Under **Effects**, set the text outline to Off or choose 0.5–3 px in 0.5 px steps. The default is 1.5 px. Automatic mode picks black or white separately for each text color. Turn it off to pick one outline color or enter a `#RRGGBB` value.
+
+Enable **Show shadow** to set a color, opacity (0–100%) and offset (1–6 px down and right). Shadows work independently of outlines. The overlay previews both effects before you save.
 
 Settings previews your changes on the overlay, using sample text when no track is available. Choose a display duration of 1–60 seconds, hide the card while idle, select a corner and margin, or use free placement. Adjust the text width, opacity, font, text alignment, colors and visible elements. Try the automatic accent, scrolling titles or track transition. Leave only the cover checked for an artwork-only card.
 
