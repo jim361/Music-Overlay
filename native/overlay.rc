@@ -1,1 +1,24 @@
 1 ICON "../assets/app_icon.ico"
+#define STR0(x) #x
+#define STR(x) STR0(x)
+1 VERSIONINFO
+FILEVERSION APP_NUM
+PRODUCTVERSION APP_NUM
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "FileDescription", "Music Overlay\0"
+            VALUE "FileVersion", STR(APP_TEXT) "\0"
+            VALUE "ProductName", "Music Overlay\0"
+            VALUE "ProductVersion", STR(APP_TEXT) "\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

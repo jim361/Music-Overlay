@@ -1,0 +1,374 @@
+#![cfg(windows)]
+
+#[path = "../src/panel.rs"]
+mod panel;
+
+use music_overlay::config::{Settings, Store};
+use panel::{Action, id::*};
+use std::sync::{
+    Mutex,
+    mpsc::{self, Receiver, TryRecvError},
+};
+use windows_sys::Win32::{
+    Foundation::HWND,
+    UI::{Controls::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
+};
+
+// Native activation and GetGuiResources are process-wide test concerns.
+static UI: Mutex<()> = Mutex::new(());
+struct Dialog(HWND, Receiver<Action>);
+
+impl Dialog {
+    fn open(settings: Settings, startup: bool) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let store = Store {
+            active: settings.clone(),
+            ..Store::default()
+        };
+        let hwnd = panel::open(settings, store.choices(), startup, tx).unwrap();
+        let dialog = Self(hwnd, rx);
+        assert!(unsafe { IsWindowVisible(hwnd) } != 0);
+        dialog.quiet();
+        dialog
+    }
+
+    fn item(&self, id: i32) -> HWND {
+        let h = unsafe { GetDlgItem(self.0, id) };
+        assert!(!h.is_null(), "missing control {id}");
+        h
+    }
+
+    fn command(&self, id: i32, code: u32) {
+        unsafe {
+            SendMessageW(
+                self.0,
+                WM_COMMAND,
+                id as usize | ((code as usize) << 16),
+                self.item(id) as isize,
+            );
+        }
+    }
+
+    fn click(&self, id: i32) {
+        unsafe {
+            SendMessageW(self.item(id), BM_CLICK, 0, 0);
+        }
+    }
+
+    fn edit(&self, id: i32, value: &str) {
+        let wide: Vec<_> = value.encode_utf16().chain([0]).collect();
+        assert_ne!(unsafe { SetWindowTextW(self.item(id), wide.as_ptr()) }, 0);
+    }
+
+    fn text(&self, id: i32) -> String {
+        let mut buf = [0u16; 256];
+        let n = unsafe { GetWindowTextW(self.item(id), buf.as_mut_ptr(), buf.len() as i32) };
+        String::from_utf16_lossy(&buf[..n as usize])
+    }
+
+    fn combo(&self, id: i32, index: usize) {
+        assert_eq!(
+            unsafe { SendMessageW(self.item(id), CB_SETCURSEL, index, 0) },
+            index as isize
+        );
+        self.command(id, CBN_SELCHANGE);
+    }
+
+    fn select(&self, index: usize) {
+        assert_eq!(
+            unsafe { SendMessageW(self.item(LIST), LB_SETCURSEL, index, 0) },
+            index as isize
+        );
+        self.command(LIST, LBN_SELCHANGE);
+    }
+
+    fn enabled(&self, id: i32) -> bool {
+        unsafe { IsWindowEnabled(self.item(id)) != 0 }
+    }
+
+    fn key(&self, id: i32, key: VIRTUAL_KEY) {
+        let msg = MSG {
+            hwnd: self.item(id),
+            message: WM_KEYDOWN,
+            wParam: key as usize,
+            ..Default::default()
+        };
+        unsafe {
+            SetFocus(msg.hwnd);
+            assert_ne!(IsDialogMessageW(self.0, &msg), 0);
+        }
+    }
+
+    fn quiet(&self) {
+        assert!(matches!(self.1.try_recv(), Err(TryRecvError::Empty)));
+    }
+
+    fn action(&self) -> Action {
+        self.1.try_recv().unwrap()
+    }
+
+    fn preview(&self) -> Settings {
+        let Action::Preview(s) = self.action() else {
+            panic!("expected Preview")
+        };
+        self.quiet();
+        s
+    }
+
+    fn closed(&self) {
+        assert!(matches!(self.action(), Action::Closed));
+        assert!(matches!(self.1.try_recv(), Err(TryRecvError::Disconnected)));
+        assert_eq!(unsafe { IsWindow(self.0) }, 0);
+    }
+}
+
+impl Drop for Dialog {
+    fn drop(&mut self) {
+        if unsafe { IsWindow(self.0) } != 0 {
+            unsafe {
+                DestroyWindow(self.0);
+            }
+        }
+    }
+}
+
+#[test]
+fn startup_cancel_and_destroy_are_independent() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Dialog::open(Settings::default(), true);
+    assert_eq!(d.text(IDOK), "확인");
+    assert_eq!(unsafe { IsDlgButtonChecked(d.0, STARTUP) }, BST_CHECKED);
+    d.click(STARTUP);
+    assert!(matches!(d.action(), Action::Startup(false)));
+    d.quiet();
+    d.click(IDCANCEL);
+    d.closed();
+    for close in [true, false] {
+        let d = Dialog::open(Settings::default(), false);
+        unsafe {
+            if close {
+                SendMessageW(d.0, WM_CLOSE, 0, 0);
+            } else {
+                DestroyWindow(d.0);
+            }
+        }
+        d.closed();
+    }
+}
+
+#[test]
+fn preview_fields_and_apply_in_order() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let settings = Settings {
+        x: -320,
+        y: 45,
+        ..Settings::default()
+    };
+    let d = Dialog::open(settings, false);
+    assert!(!d.enabled(SECONDS));
+    d.combo(LANGUAGE, 1);
+    assert_eq!(d.preview().language, "en");
+    assert_eq!(d.text(IDOK), "OK");
+    d.combo(SOURCE, 4);
+    assert_eq!(d.preview().source, "edge");
+    d.combo(DISPLAY, 1);
+    assert_eq!(d.preview().display, "on_change");
+    assert!(d.enabled(SECONDS));
+    d.edit(SECONDS, "99");
+    assert_eq!(d.preview().seconds, 60);
+    d.command(SECONDS, EN_KILLFOCUS);
+    assert_eq!(d.text(SECONDS), "60");
+    d.edit(SECONDS, "0");
+    assert_eq!(d.preview().seconds, 1);
+    d.click(HIDE_IDLE);
+    assert!(d.preview().hide_idle);
+    d.click(LAYOUT);
+    assert_eq!(unsafe { IsWindowVisible(d.item(SOURCE)) }, 0);
+    assert_ne!(unsafe { IsWindowVisible(d.item(WIDTH)) }, 0);
+    d.combo(CORNER, 4);
+    assert_eq!(d.preview().corner, "free");
+    assert!(!d.enabled(MARGIN));
+    d.combo(CORNER, 3);
+    assert_eq!(d.preview().corner, "br");
+    d.edit(MARGIN, "301");
+    assert_eq!(d.preview().margin, 300);
+    d.edit(WIDTH, "1");
+    assert_eq!(d.preview().width, 180);
+    d.edit(OPACITY, "0");
+    assert_eq!(d.preview().opacity, 0);
+    for id in [
+        ART,
+        TITLE,
+        DETAILS,
+        TIME,
+        LOCKED,
+        CLICK_THROUGH,
+        SCROLL,
+        ANIMATE,
+    ] {
+        d.click(id);
+        d.preview();
+    }
+    assert!(!d.enabled(PROGRESS));
+    d.click(TITLE);
+    assert!(d.preview().show_title);
+    d.click(PROGRESS);
+    let s = d.preview();
+    assert!(!s.show_progress && !s.show_time && !s.show_art && !s.show_details);
+    assert!(s.locked && s.click_through && s.scroll && s.animate);
+    d.click(STYLE);
+    d.combo(ALIGN, 1);
+    assert_eq!(d.preview().align, "center");
+    let n = unsafe { SendMessageW(d.item(FONT), CB_GETCOUNT, 0, 0) };
+    assert!(n > 1, "installed fonts were not enumerated");
+    let i = unsafe { SendMessageW(d.item(FONT), CB_GETCURSEL, 0, 0) };
+    d.combo(FONT, usize::from(i == 0));
+    assert_ne!(d.preview().font, "Segoe UI");
+    for (id, value) in [(TITLE_SIZE, "32"), (DETAIL_SIZE, "8"), (META_SIZE, "24")] {
+        d.edit(id, value);
+        d.preview();
+    }
+    d.edit(TITLE_COLOR, "#14");
+    d.quiet();
+    d.command(TITLE_COLOR, EN_KILLFOCUS);
+    assert_eq!(d.text(TITLE_COLOR), "#F4F6FA");
+    for id in [TITLE_COLOR, DETAIL_COLOR, META_COLOR, ACCENT] {
+        d.edit(id, "ab03fe");
+        d.preview();
+    }
+    d.click(AUTO_ACCENT);
+    assert!(!d.enabled(ACCENT));
+    let expected = d.preview();
+    assert!(expected.auto_accent);
+    assert_eq!((expected.x, expected.y), (-320, 45));
+    assert_eq!(
+        (
+            expected.title_size,
+            expected.detail_size,
+            expected.meta_size
+        ),
+        (32, 8, 24)
+    );
+    assert_eq!(
+        [
+            expected.title_color,
+            expected.detail_color,
+            expected.meta_color,
+            expected.accent
+        ],
+        [0xab03fe; 4]
+    );
+    d.click(IDOK);
+    assert!(matches!(d.action(), Action::Apply(s) if s == expected));
+    d.closed();
+}
+
+#[test]
+fn presets_are_updated_locally_and_reset_preserves_startup() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Dialog::open(Settings::default(), true);
+    d.click(PRESETS);
+    for (i, name) in ["Gaming", "Desktop", "Minimal"].iter().enumerate() {
+        d.select(i);
+        assert_eq!(d.preview(), Settings::default().preset(name));
+        assert_eq!(d.text(NAME), *name);
+        assert!(!d.enabled(DELETE) && !d.enabled(SAVE));
+        d.command(DELETE, BN_CLICKED);
+        d.command(SAVE, BN_CLICKED);
+        d.quiet();
+    }
+    for invalid in [" ", "gaMinG", &"가".repeat(65)] {
+        d.edit(NAME, invalid);
+        assert!(!d.enabled(SAVE));
+    }
+    d.edit(NAME, "  운전 🎵  ");
+    assert!(d.enabled(SAVE));
+    d.click(SAVE);
+    assert!(
+        matches!(d.action(), Action::SavePreset(n, s) if n == "운전 🎵" && s == Settings::default().preset("Minimal"))
+    );
+    assert_eq!(d.text(SAVE), "덮어쓰기");
+    d.select(0);
+    let gaming = d.preview();
+    d.edit(NAME, "운전 🎵");
+    assert!(!d.enabled(DELETE));
+    d.click(SAVE);
+    assert!(matches!(d.action(), Action::SavePreset(n, s) if n == "운전 🎵" && s == gaming));
+    assert_eq!(unsafe { SendMessageW(d.item(LIST), LB_GETCOUNT, 0, 0) }, 4);
+    d.select(1);
+    d.preview();
+    d.select(3);
+    assert_eq!(d.preview(), gaming);
+    d.click(DELETE);
+    assert!(matches!(d.action(), Action::DeletePreset(n) if n == "운전 🎵"));
+    assert_eq!(unsafe { SendMessageW(d.item(LIST), LB_GETCOUNT, 0, 0) }, 3);
+    d.click(RESET);
+    assert_eq!(d.preview(), Settings::default());
+    assert_eq!(unsafe { IsDlgButtonChecked(d.0, STARTUP) }, BST_CHECKED);
+    d.click(IDCANCEL);
+    d.closed();
+}
+
+#[test]
+fn dialog_keyboard_navigation() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Dialog::open(Settings::default(), false);
+    d.key(GENERAL, VK_TAB);
+    assert_eq!(unsafe { GetFocus() }, d.item(LANGUAGE));
+    d.key(LANGUAGE, VK_ESCAPE);
+    d.closed();
+    let d = Dialog::open(Settings::default(), false);
+    d.click(LAYOUT);
+    d.edit(WIDTH, "580");
+    let expected = d.preview();
+    d.key(WIDTH, VK_RETURN);
+    assert!(matches!(d.action(), Action::Apply(s) if s == expected));
+    d.closed();
+}
+
+#[test]
+fn repeated_open_close_releases_native_resources() {
+    use windows_sys::Win32::System::Threading::{
+        GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources,
+    };
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let count = || unsafe {
+        [GR_GDIOBJECTS, GR_USEROBJECTS].map(|flag| GetGuiResources(GetCurrentProcess(), flag))
+    };
+    let cycle = || {
+        let d = Dialog::open(Settings::default(), false);
+        d.click(STYLE);
+        d.edit(ACCENT, "#678ABC");
+        assert_eq!(d.preview().accent, 0x678abc);
+        d.click(IDCANCEL);
+        d.closed();
+    };
+    // A synchronous BM_CLICK destroys the dialog before Windows has processed
+    // posted UI cleanup. Pump the creating thread as the application does.
+    let settled_count = || {
+        for _ in 0..4 {
+            let mut msg = MSG::default();
+            unsafe {
+                while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        count()
+    };
+    for _ in 0..3 {
+        cycle();
+    }
+    let before = settled_count();
+    let samples = (0..10)
+        .map(|_| {
+            cycle();
+            settled_count()
+        })
+        .collect::<Vec<_>>();
+    let after = samples[9];
+    println!("GDI / USER handles: {before:?} -> {samples:?}");
+    assert!(after[0] <= before[0] && after[1] <= before[1]);
+}

@@ -1,0 +1,133 @@
+//! End-to-end test of a separate application process. No keyboard or pointer
+//! injection. Commands are addressed only to windows of the child process.
+use music_overlay::config::Store;
+use std::{
+    fs,
+    process::{Child, Command},
+    ptr::{null, null_mut},
+    thread::sleep,
+    time::{Duration, Instant},
+};
+use windows_sys::{
+    Win32::{
+        Foundation::{HWND, RECT},
+        UI::WindowsAndMessaging::*,
+    },
+    core::w,
+};
+
+fn window(child: &Child, class: *const u16) -> HWND {
+    let mut hwnd = null_mut();
+    unsafe {
+        loop {
+            hwnd = FindWindowExW(null_mut(), hwnd, class, null());
+            if hwnd.is_null() {
+                return hwnd;
+            }
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid == child.id() {
+                return hwnd;
+            }
+        }
+    }
+}
+fn wait_for(mut check: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !check() {
+        assert!(
+            start.elapsed() < Duration::from_secs(4),
+            "Timed out waiting for test window"
+        );
+        sleep(Duration::from_millis(40));
+    }
+}
+fn width(hwnd: HWND) -> i32 {
+    let mut r = RECT::default();
+    unsafe {
+        GetWindowRect(hwnd, &mut r);
+    }
+    r.right - r.left
+}
+fn post(hwnd: HWND, msg: u32, arg: usize) {
+    assert!(!hwnd.is_null());
+    assert_ne!(unsafe { PostMessageW(hwnd, msg, arg, 0) }, 0);
+}
+fn close(child: &mut Child, card: HWND) {
+    post(card, WM_CLOSE, 0);
+    wait_for(|| child.try_wait().unwrap().is_some());
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+#[ignore = "Opens the demo overlay, settings, tray and global shortcut on an interactive Windows desktop"]
+fn packaged_preview_cancel_apply_and_restart() {
+    let root = std::env::temp_dir().join(format!(
+        "music-overlay-test-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let path = root.join("Music Skin Overlay").join("native.json");
+    let exe = std::env::var_os("MUSIC_OVERLAY_EXE")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_music-overlay").into());
+    let mut cmd = Command::new(exe);
+    cmd.env("LOCALAPPDATA", &root)
+        .args(["--dummy", "--open-settings", "--exit-after", "12"]);
+    let start = || {
+        let child = cmd.spawn().unwrap();
+        wait_for(|| {
+            !window(&child, w!("MusicOverlayNativeCard")).is_null()
+                && !window(&child, w!("#32770")).is_null()
+        });
+        let card = window(&child, w!("MusicOverlayNativeCard"));
+        let dlg = window(&child, w!("#32770"));
+        wait_for(|| unsafe {
+            IsWindowVisible(card) != 0
+                && IsWindowVisible(dlg) != 0
+                && !GetDlgItem(dlg, 70).is_null()
+        });
+        (child, card, dlg)
+    };
+    let mut start = start;
+    let (mut child, card, dlg) = start();
+    let initial = width(card);
+    assert!(initial >= 300);
+    let select_minimal = |dlg| {
+        post(dlg, WM_COMMAND, 13);
+        let list = unsafe { GetDlgItem(dlg, 70) };
+        assert_eq!(unsafe { SendMessageW(list, LB_SETCURSEL, 2, 0) }, 2);
+        post(dlg, WM_COMMAND, 70 | ((LBN_SELCHANGE as usize) << 16));
+    };
+    select_minimal(dlg);
+    wait_for(|| width(card) < initial);
+    post(dlg, WM_COMMAND, IDCANCEL as usize);
+    wait_for(|| width(card) == initial && unsafe { IsWindow(dlg) == 0 });
+    assert!(!path.exists());
+    post(card, WM_APP + 2, 0);
+    wait_for(|| !window(&child, w!("#32770")).is_null());
+    let dlg = window(&child, w!("#32770"));
+    wait_for(|| unsafe { IsWindowVisible(dlg) != 0 });
+    select_minimal(dlg);
+    wait_for(|| width(card) < initial);
+    let expected = width(card);
+    post(dlg, WM_COMMAND, IDOK as usize);
+    wait_for(|| path.exists() && unsafe { IsWindow(dlg) == 0 });
+    assert_eq!(Store::load(&path).unwrap().active.width, 210);
+    close(&mut child, card);
+    let (mut child, card, dlg) = start();
+    wait_for(|| width(card) == expected);
+    post(dlg, WM_CLOSE, 0);
+    wait_for(|| unsafe { IsWindow(dlg) == 0 });
+    post(card, WM_HOTKEY, 0x4d4f);
+    wait_for(|| unsafe { IsWindowVisible(card) == 0 });
+    post(card, WM_HOTKEY, 0x4d4f);
+    wait_for(|| unsafe { IsWindowVisible(card) != 0 });
+    close(&mut child, card);
+    fs::remove_file(&path).unwrap();
+    fs::remove_dir(path.parent().unwrap()).unwrap();
+    fs::remove_dir(root).unwrap();
+}
