@@ -1,0 +1,360 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub language: String, // ko, en
+    pub source: String,   // auto, current, spotify, chrome, edge
+    pub display: String,  // always, on_change
+    pub seconds: u32,
+    pub click_through: bool,
+    pub locked: bool,
+    pub hide_idle: bool,
+    pub corner: String, // tl, tr, bl, br, free
+    pub margin: i32,
+    pub x: i32,
+    pub y: i32,
+    pub show_art: bool,
+    pub show_title: bool,
+    pub show_details: bool,
+    pub show_time: bool,
+    pub show_progress: bool,
+    pub width: i32,   // 180..760 text width in logical px
+    pub opacity: u32, // 0..100 background percentage
+    pub font: String,
+    pub align: String,    // left, center, right
+    pub title_size: i32,  // 9..32
+    pub detail_size: i32, // 8..28
+    pub meta_size: i32,   // 8..24
+    pub title_color: u32, // 0xRRGGBB
+    pub detail_color: u32,
+    pub meta_color: u32,
+    pub accent: u32,
+    pub auto_accent: bool,
+    pub scroll: bool,
+    pub animate: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            language: "ko".into(),
+            source: "auto".into(),
+            display: "always".into(),
+            seconds: 6,
+            click_through: false,
+            locked: false,
+            hide_idle: false,
+            corner: "tl".into(),
+            margin: 32,
+            x: 80,
+            y: 80,
+            show_art: true,
+            show_title: true,
+            show_details: true,
+            show_time: true,
+            show_progress: true,
+            width: 300,
+            opacity: 92,
+            font: "Segoe UI".into(),
+            align: "left".into(),
+            title_size: 16,
+            detail_size: 13,
+            meta_size: 11,
+            title_color: 0xf4f6fa,
+            detail_color: 0xbfc6d3,
+            meta_color: 0x99a4b5,
+            accent: 0xfcd535,
+            auto_accent: false,
+            scroll: false,
+            animate: false,
+        }
+    }
+}
+
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+pub const BUILTINS: [&str; 3] = ["Gaming", "Desktop", "Minimal"];
+
+impl Settings {
+    pub fn normalized(mut self) -> Self {
+        if !matches!(
+            self.source.as_str(),
+            "spotify" | "chrome" | "edge" | "current" | "auto"
+        ) {
+            self.source = "auto".into()
+        }
+        if self.display != "on_change" {
+            self.display = "always".into()
+        }
+        if self.language != "en" {
+            self.language = "ko".into()
+        }
+        if !matches!(self.align.as_str(), "left" | "center" | "right") {
+            self.align = "left".into()
+        }
+        if !matches!(self.corner.as_str(), "tl" | "tr" | "bl" | "br" | "free") {
+            self.corner = "tl".into()
+        }
+        self.seconds = self.seconds.clamp(1, 60);
+        self.margin = self.margin.clamp(0, 300);
+        self.x = self.x.clamp(-100_000, 100_000);
+        self.y = self.y.clamp(-100_000, 100_000);
+        self.opacity = self.opacity.min(100);
+        self.width = self.width.clamp(180, 760);
+        self.title_size = self.title_size.clamp(9, 32);
+        self.detail_size = self.detail_size.clamp(8, 28);
+        self.meta_size = self.meta_size.clamp(8, 24);
+        if self.font.trim().is_empty()
+            || self.font.contains('\0')
+            || self.font.encode_utf16().count() > 31
+        {
+            self.font = Self::default().font;
+        }
+        for color in [
+            &mut self.title_color,
+            &mut self.detail_color,
+            &mut self.meta_color,
+            &mut self.accent,
+        ] {
+            *color &= 0xffffff;
+        }
+        if !(self.show_art
+            || self.show_title
+            || self.show_details
+            || self.show_time
+            || self.show_progress)
+        {
+            self.show_title = true;
+        }
+        self
+    }
+
+    /// Preserve language and playback choice when switching a visual profile.
+    pub fn preset(&self, name: &str) -> Self {
+        let mut s = Self {
+            source: self.source.clone(),
+            language: self.language.clone(),
+            ..Self::default()
+        };
+        match name {
+            "Gaming" => {
+                s.display = "on_change".into();
+                s.seconds = 5;
+                s.corner = "tr".into();
+                s.margin = 24;
+                s.click_through = true;
+                s.locked = true;
+                s.hide_idle = true;
+                s.width = 240;
+                s.show_time = false;
+                s.show_progress = false;
+                s.auto_accent = true;
+                s.animate = true;
+            }
+            "Minimal" => {
+                s.width = 210;
+                s.show_time = false;
+                s.show_progress = false;
+                s.show_details = false;
+                s.title_size = 14;
+                s.opacity = 72;
+                s.hide_idle = true;
+            }
+            _ => {}
+        }
+        s
+    }
+
+    pub fn tr<'a>(&self, ko: &'a str, en: &'a str) -> &'a str {
+        if self.language == "ko" { ko } else { en }
+    }
+
+    fn legacy(json: &str) -> Option<Self> {
+        let doc: serde_json::Value = serde_json::from_str(json).ok()?;
+        let mut s = Self::default();
+        let o = &doc["overlay"];
+        if !o.is_object() {
+            return None;
+        }
+        let media = &doc["media"];
+        s.source = match media["selection_mode"].as_str() {
+            Some("fixed") => media["preferred_source"].as_str().unwrap_or("auto"),
+            Some("current") => "current",
+            _ => "auto",
+        }
+        .to_string();
+        if let (Some(x), Some(y)) = (doc["window"]["x"].as_i64(), doc["window"]["y"].as_i64()) {
+            s.corner = "free".into();
+            s.x = x as i32;
+            s.y = y as i32;
+        }
+        macro_rules! option{
+            ($($field:ident=$key:literal),*)=>{$(
+                if let Ok(value)=serde_json::from_value(o[$key].clone()){s.$field=value;}
+            )*};
+        }
+        option!(
+            language = "language",
+            display = "display_mode",
+            seconds = "auto_hide_seconds",
+            show_art = "show_album_art",
+            show_title = "show_title",
+            show_details = "show_details",
+            show_time = "show_time",
+            show_progress = "show_progress_bar",
+            font = "font_family",
+            title_size = "title_size",
+            detail_size = "detail_size",
+            meta_size = "meta_size",
+            width = "text_width"
+        );
+        if let Some(v) = o["background_opacity"].as_f64() {
+            s.opacity = (v * 100.).round() as u32;
+        }
+        for (target, key) in [
+            (&mut s.title_color, "title_color"),
+            (&mut s.detail_color, "detail_color"),
+            (&mut s.meta_color, "meta_color"),
+            (&mut s.accent, "accent_color"),
+        ] {
+            if let Some(v) = o[key]
+                .as_str()
+                .and_then(|v| v.strip_prefix('#'))
+                .filter(|v| v.len() == 6)
+                .and_then(|v| u32::from_str_radix(v, 16).ok())
+            {
+                *target = v
+            }
+        }
+        Some(s.normalized())
+    }
+}
+
+#[derive(Default, Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(default)]
+pub struct Store {
+    pub active: Settings,
+    pub custom: BTreeMap<String, Settings>,
+}
+
+fn allowed(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.chars().count() <= 64
+        && !name.chars().any(char::is_control)
+        && !BUILTINS.iter().any(|b| b.eq_ignore_ascii_case(name.trim()))
+}
+
+impl Store {
+    pub fn choices(&self) -> Vec<(String, Settings)> {
+        BUILTINS
+            .into_iter()
+            .map(|n| (n.to_string(), self.active.preset(n)))
+            .chain(self.custom.clone())
+            .collect()
+    }
+    pub fn save_preset(&mut self, name: &str, value: Settings) -> bool {
+        let name = name.trim();
+        if !allowed(name) {
+            return false;
+        }
+        self.custom.insert(name.to_string(), value.normalized());
+        true
+    }
+    pub fn path() -> io::Result<PathBuf> {
+        std::env::var_os("LOCALAPPDATA")
+            .map(|base| {
+                PathBuf::from(base)
+                    .join("Music Skin Overlay")
+                    .join("native.json")
+            })
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA"))
+    }
+    pub fn load(path: &Path) -> io::Result<Self> {
+        match fs::read_to_string(path) {
+            Ok(json) => {
+                let mut store: Self = serde_json::from_str(&json)?;
+                store.active = store.active.normalized();
+                store.custom.retain(|name, s| {
+                    *s = std::mem::take(s).normalized();
+                    allowed(name)
+                });
+                Ok(store)
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                let legacy = path.with_file_name("settings.json");
+                let active = fs::read_to_string(legacy)
+                    .ok()
+                    .and_then(|v| Settings::legacy(&v))
+                    .unwrap_or_default();
+                Ok(Self {
+                    active,
+                    ..Default::default()
+                })
+            }
+            Err(e) => Err(e),
+        }
+    }
+    pub fn save(&self, path: &Path) -> io::Result<()> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+        let bytes = serde_json::to_vec_pretty(self)?;
+        fs::write(&temp, bytes)?;
+        fs::rename(temp, path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn migrate() {
+        let s=Settings::legacy(r##"{"media":{"selection_mode":"fixed","preferred_source":"chrome"},
+        "window":{"x":-480,"y":30},"overlay":{"language":"en","display_mode":"on_change","background_opacity":0.75,"show_album_art":false,"accent_color":"#ABCDEF"}}"##).unwrap();
+        assert_eq!(s.source, "chrome");
+        assert_eq!(s.x, -480);
+        assert_eq!(s.opacity, 75);
+        assert!(!s.show_art);
+        assert_eq!(s.accent, 0xabcdef);
+        assert_eq!(s.display, "on_change");
+    }
+    #[test]
+    fn guardrails() {
+        let s = Settings {
+            show_title: false,
+            show_art: false,
+            show_details: false,
+            show_time: false,
+            show_progress: false,
+            seconds: 0,
+            width: 9000,
+            margin: -80,
+            ..Default::default()
+        }
+        .normalized();
+        assert!(s.show_title);
+        assert_eq!((s.seconds, s.width, s.margin), (1, 760, 0));
+    }
+    #[test]
+    fn profiles() {
+        let mut store = Store::default();
+        let s = store.active.preset("Gaming");
+        assert!(s.click_through && s.locked && s.hide_idle);
+        assert!(!store.save_preset("gaming", s.clone()));
+        assert!(store.save_preset("레이싱", s.clone()));
+        assert_eq!(store.choices().len(), 4);
+        let path =
+            std::env::temp_dir().join(format!("overlay-{}-profiles.json", std::process::id()));
+        store.save(&path).unwrap();
+        store.active = s;
+        store.save(&path).unwrap();
+        assert_eq!(Store::load(&path).unwrap(), store);
+        fs::remove_file(path).unwrap();
+    }
+}

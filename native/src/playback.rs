@@ -1,0 +1,140 @@
+//! Presentation rules. A user's explicit mute survives a track change.
+//! The reveal deadline is separate from pause/resume and cover updates.
+use super::media::Snapshot;
+use music_overlay::config::Settings;
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+pub struct Playback {
+    pub track: Snapshot,
+    pub muted: bool,
+    pub changed: Option<Instant>,
+    sampled: Option<Instant>,
+    reveal: Option<Instant>,
+    announced: bool,
+}
+
+pub fn has_media(s: &Snapshot) -> bool {
+    !(s.title.is_empty() && s.album.is_empty() && s.artist.is_empty())
+}
+
+impl Playback {
+    pub fn sample(&mut self, next: Snapshot, now: Instant) {
+        let prev = &self.track;
+        let new_track = prev.source != next.source
+            || prev.title != next.title
+            || prev.artist != next.artist
+            || (!prev.album.is_empty() && !next.album.is_empty() && prev.album != next.album);
+        if new_track || !has_media(&next) {
+            self.changed = Some(now);
+            self.reveal = None;
+            self.announced = false;
+        }
+        if has_media(&next) && next.playing && !self.announced {
+            self.announced = true;
+            self.reveal = Some(now);
+            self.changed = Some(now);
+        }
+        self.track = next;
+        self.sampled = Some(now);
+    }
+    pub fn position(&self, now: Instant) -> f64 {
+        let t = &self.track;
+        let drift = if t.playing {
+            self.sampled
+                .map_or(0., |s| now.saturating_duration_since(s).as_secs_f64())
+        } else {
+            0.
+        };
+        let position = (t.position + drift).max(0.);
+        if t.duration > 0. {
+            position.min(t.duration)
+        } else {
+            position
+        }
+    }
+    pub fn visible(&self, s: &Settings, now: Instant) -> bool {
+        if self.muted || (s.hide_idle && !self.track.playing) {
+            return false;
+        }
+        if s.display == "always" {
+            return true;
+        }
+        has_media(&self.track)
+            && self.reveal.is_some_and(|t| {
+                now.saturating_duration_since(t) < Duration::from_secs(s.seconds.into())
+            })
+    }
+    pub fn toggle(&mut self, s: &Settings, now: Instant) {
+        self.muted = self.visible(s, now);
+        if !self.muted {
+            self.reveal = Some(now);
+            self.changed = Some(now);
+        }
+    }
+    pub fn elapsed(&self, now: Instant) -> u64 {
+        self.changed.map_or(1000, |at| {
+            now.saturating_duration_since(at).as_millis() as u64
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn song(name: &str) -> Snapshot {
+        Snapshot {
+            title: name.into(),
+            playing: true,
+            position: 1.,
+            duration: 4.,
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn deadline_is_not_reset_by_art_or_timeline() {
+        let mut p = Playback::default();
+        let t = Instant::now();
+        let s = Settings {
+            seconds: 1,
+            ..Settings::default().preset("Gaming")
+        };
+        let mut song = song("A");
+        p.sample(song.clone(), t);
+        assert!(p.visible(&s, t));
+        song.art = Some(vec![0, 2].into());
+        song.duration = 8.;
+        p.sample(song, t + Duration::from_millis(750));
+        assert!(!p.visible(&s, t + Duration::from_secs(1)));
+    }
+    #[test]
+    fn explicit_hide_survives_change_until_toggled() {
+        let mut p = Playback::default();
+        let t = Instant::now();
+        let s = Settings::default().preset("Gaming");
+        p.sample(song("A"), t);
+        p.toggle(&s, t);
+        p.sample(song("B"), t);
+        assert!(!p.visible(&s, t));
+        p.toggle(&s, t);
+        assert!(p.visible(&s, t));
+        p.sample(Snapshot::default(), t);
+        assert!(!p.visible(&s, t));
+        p.sample(song("B"), t);
+        assert!(p.visible(&s, t));
+    }
+    #[test]
+    fn paused_selection_waits_and_clock_is_clamped() {
+        let mut p = Playback::default();
+        let t = Instant::now();
+        let s = Settings::default().preset("Gaming");
+        let mut a = song("A");
+        a.playing = false;
+        p.sample(a, t);
+        assert!(!p.visible(&s, t));
+        assert_eq!(p.position(t + Duration::from_secs(1)), 1.);
+        p.sample(song("A"), t);
+        assert!(p.visible(&s, t));
+        assert_eq!(p.position(t + Duration::from_secs(8)), 4.);
+    }
+}

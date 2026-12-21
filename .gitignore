@@ -20,3 +20,7 @@ artifacts/
 # Local user settings
 settings.local.json
 *.log
+
+# Local build tools and native build products
+.tools/
+target/
