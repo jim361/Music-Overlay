@@ -77,7 +77,9 @@ impl Desktop {
             playback.sample(demo(), Instant::now());
             None
         } else {
-            Some(MediaWorker::start(&store.active.source))
+            let worker = MediaWorker::start(&store.active.source);
+            worker.notify_window(shell.hwnd as isize);
+            Some(worker)
         };
         let mut hotkey = false;
         if !isolated {
@@ -190,7 +192,19 @@ impl Desktop {
     pub fn tick(&mut self) -> io::Result<()> {
         let now = Instant::now();
         if let Some(t) = self.worker.as_ref().and_then(MediaWorker::try_recv) {
-            self.dirty |= t != self.playback.track;
+            let old = &self.playback.track;
+            self.dirty |= t.source != old.source
+                || t.playing != old.playing
+                || (!t.playing && t.position != old.position)
+                || t.title != old.title
+                || t.artist != old.artist
+                || t.album != old.album
+                || t.duration != old.duration
+                || match (&t.art, &old.art) {
+                    (Some(a), Some(b)) => !std::sync::Arc::ptr_eq(a, b),
+                    (None, None) => false,
+                    _ => true,
+                };
             self.playback.sample(t, now);
         }
         if self.dirty || !self.tray_ok {
@@ -199,7 +213,7 @@ impl Desktop {
         let s = self.preview.as_ref().unwrap_or(&self.store.active);
         if self.preview.is_none() && !self.playback.visible(s, now) {
             self.shell.show(false);
-            self.shell.schedule(200);
+            self.shell.schedule(1000);
             self.dirty = false;
             self.last_frame = None;
             return Ok(());
@@ -217,17 +231,7 @@ impl Desktop {
         } else {
             255
         };
-        let scrolling = s.scroll
-            && t.playing
-            && s.show_title
-            && t.title.chars().count() as i32 * s.title_size > s.width;
-        self.shell.schedule(if scrolling || alpha != 255 {
-            33
-        } else if self.preview.is_some() {
-            90
-        } else {
-            200
-        });
+        let scrolling = self.renderer.scrolling;
         let period = if scrolling {
             Duration::from_millis(30)
         } else {
@@ -253,6 +257,16 @@ impl Desktop {
         };
         let dpi = self.shell.dpi();
         let frame = self.renderer.draw(s, &content, dpi, elapsed);
+        self.shell
+            .schedule(if self.renderer.scrolling || alpha != 255 {
+                33
+            } else if s.display == "on_change" {
+                200
+            } else if t.playing && (s.show_time || s.show_progress) {
+                400
+            } else {
+                1000
+            });
         let pos = game::place(
             &s.corner,
             s.margin,
@@ -369,6 +383,8 @@ impl Desktop {
 
 impl Drop for Desktop {
     fn drop(&mut self) {
+        // Stop posting media wake-ups before destroying the target HWND.
+        drop(self.worker.take());
         if self.hotkey {
             game::unregister_hotkey(self.shell.hwnd);
         }

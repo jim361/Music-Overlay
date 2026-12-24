@@ -374,6 +374,7 @@ fn scroll_only_changes_long_playing_titles() {
     assert!(fixed.bgra == renderer.draw(&s, &song, 96, 3500).bgra);
     s.scroll = true;
     let start = renderer.draw(&s, &song, 96, 0);
+    assert!(renderer.scrolling);
     assert!(start.bgra != fixed.bgra);
     assert!(start.bgra == renderer.draw(&s, &song, 96, 1000).bgra);
     let moved = renderer.draw(&s, &song, 96, 3500);
@@ -397,6 +398,9 @@ fn scroll_only_changes_long_playing_titles() {
     song.playing = false;
     assert!(fixed.bgra == renderer.draw(&s, &song, 96, 3500).bgra);
     song.playing = true;
+    song.title = "iiiiiiiiiiiiiii";
+    renderer.draw(&s, &song, 96, 0);
+    assert!(!renderer.scrolling);
     song.title = "Sea";
     assert!(renderer.draw(&s, &song, 96, 0).bgra == renderer.draw(&s, &song, 96, u64::MAX).bgra);
 }

@@ -26,6 +26,7 @@ pub struct Snapshot {
     pub artist: String,
     pub album: String,
     pub playing: bool,
+    pub rate: f64,
     pub position: f64,
     pub duration: f64,
     pub art: Option<Artwork>,
@@ -38,6 +39,7 @@ impl Snapshot {
 }
 
 const RESCAN: Duration = Duration::from_secs(3);
+const IDLE_RESCAN: Duration = Duration::from_secs(12);
 const TICK: Duration = Duration::from_secs(1);
 const EXPIRE: Duration = Duration::from_secs(7);
 const IO_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -95,6 +97,7 @@ struct Request {
 // Both directions are bounded. The lock protects only flags and a single
 // pending result, never a WinRT call, a wait for I/O or a thumbnail copy.
 struct State {
+    notify_window: isize,
     request: Request,
     stopped: bool,
     latest: Option<Snapshot>,
@@ -110,6 +113,7 @@ impl Shared {
     fn new(source: Source) -> Self {
         Self {
             state: Mutex::new(State {
+                notify_window: 0,
                 request: Request {
                     source,
                     generation: 0,
@@ -177,7 +181,14 @@ impl Shared {
         let mut state = self.lock();
         if !state.stopped && request.generation == state.request.generation {
             state.last_live = snapshot.has_media().then(Instant::now);
-            state.latest = Some(snapshot);
+            if state.latest.replace(snapshot).is_none() && state.notify_window != 0 {
+                // Wake the message loop once per pending batch. No pointers or
+                // content cross the queue. A periodic timer covers failed posts.
+                use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+                unsafe {
+                    PostMessageW(state.notify_window as _, WM_APP + 3, 0, 0);
+                }
+            }
         }
     }
 }
@@ -187,6 +198,11 @@ pub struct MediaWorker {
 }
 
 impl MediaWorker {
+    #[allow(dead_code)] // Offscreen probes poll directly.
+    pub fn notify_window(&self, window: isize) {
+        self.shared.lock().notify_window = window;
+    }
+
     pub fn start(source: &str) -> Self {
         let shared = Arc::new(Shared::new(Source::parse(source)));
         let worker = shared.clone();
@@ -427,7 +443,16 @@ impl Monitor {
         let scan = Instant::now() >= self.scan_at || request.events & (SCAN | MANUAL) != 0;
         if scan {
             self.scan(shared, request.source)?;
-            self.scan_at = Instant::now() + RESCAN;
+            self.scan_at = Instant::now()
+                + if self.selected.is_none()
+                    && self.sessions.is_some()
+                    && self.current.is_some()
+                    && self.playback.is_empty()
+                {
+                    IDLE_RESCAN
+                } else {
+                    RESCAN
+                };
         }
         let Some(selected) = &mut self.selected else {
             shared.publish(request, Snapshot::default());
@@ -494,6 +519,11 @@ impl Selected {
         next.position = position;
         next.duration = duration;
         next.playing = choice.playing;
+        next.rate = if choice.rate.is_finite() && choice.rate > 0.0 {
+            choice.rate
+        } else {
+            1.0
+        };
         let media_changed = request.events & MEDIA != 0;
         let retry = self.retry.at.is_some_and(|time| Instant::now() >= time);
         if scan || media_changed || retry || duration_changed(self.snapshot.duration, duration) {

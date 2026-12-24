@@ -413,18 +413,26 @@ fn repeated_open_close_releases_native_resources() {
     let count = || unsafe {
         [GR_GDIOBJECTS, GR_USEROBJECTS].map(|flag| GetGuiResources(GetCurrentProcess(), flag))
     };
-    let cycle = || {
+    let cycle = |i| {
+        eprintln!("cycle {i}: open");
         let d = Dialog::open(Settings::default(), false);
+        eprintln!("cycle {i}: style");
         d.click(STYLE);
+        eprintln!("cycle {i}: edit");
         d.edit(ACCENT, "#678ABC");
         assert_eq!(d.preview().accent, 0x678abc);
+        eprintln!("cycle {i}: cancel");
         d.click(IDCANCEL);
         d.closed();
+        eprintln!("cycle {i}: closed, pump");
     };
     // A synchronous BM_CLICK destroys the dialog before Windows has processed
     // posted UI cleanup. Pump the creating thread as the application does.
     let settled_count = || {
-        for _ in 0..4 {
+        for step in 0..=4 {
+            if step != 0 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
             let mut msg = MSG::default();
             unsafe {
                 while PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
@@ -432,17 +440,17 @@ fn repeated_open_close_releases_native_resources() {
                     DispatchMessageW(&msg);
                 }
             }
-            std::thread::sleep(std::time::Duration::from_millis(5));
         }
         count()
     };
-    for _ in 0..3 {
-        cycle();
+    for i in 0..3 {
+        cycle(i);
+        settled_count();
     }
-    let before = settled_count();
-    let samples = (0..10)
-        .map(|_| {
-            cycle();
+    let before = count();
+    let samples = (3..13)
+        .map(|i| {
+            cycle(i);
             settled_count()
         })
         .collect::<Vec<_>>();

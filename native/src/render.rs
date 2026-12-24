@@ -31,6 +31,7 @@ pub struct Frame {
 
 #[derive(Default)]
 pub struct Renderer {
+    pub scrolling: bool,
     cover: Cover,
     background: Option<(Panel, Frame)>,
     lines: [Line; 4],
@@ -49,6 +50,7 @@ impl Renderer {
         elapsed_ms: u64,
     ) -> Frame {
         let s = settings;
+        self.scrolling = false;
         let dpi = if dpi == 0 { 96 } else { dpi.clamp(72, 480) } as i32;
         let px = |n: i32| (n * dpi + 48) / 96;
         let width = px(s.width.clamp(180, 760));
@@ -153,6 +155,7 @@ impl Renderer {
                     stroke,
                 };
                 let mask = self.lines[i].prepare(text, &s.font, style);
+                self.scrolling |= style.scroll && mask.width > width;
                 let offset = scroll_offset(mask.width - width, elapsed_ms, px(32));
                 labels[i] = Some(Label {
                     x: x + align(mask.width),

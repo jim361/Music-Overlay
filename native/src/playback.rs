@@ -46,7 +46,12 @@ impl Playback {
         } else {
             0.
         };
-        let position = (t.position + drift).max(0.);
+        let rate = if t.rate.is_finite() && t.rate > 0. {
+            t.rate
+        } else {
+            1.
+        };
+        let position = (t.position + drift * rate).max(0.);
         if t.duration > 0. {
             position.min(t.duration)
         } else {
@@ -91,6 +96,29 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn clock_between_samples_honours_rate_pause_and_end() {
+        let mut p = Playback::default();
+        let now = Instant::now();
+        for (rate, playing, expected) in [
+            (0.5, true, 1.5),
+            (2., true, 3.),
+            (5., true, 4.),
+            (2., false, 1.),
+            (0., true, 2.),
+        ] {
+            p.sample(
+                Snapshot {
+                    rate,
+                    playing,
+                    ..song("x")
+                },
+                now,
+            );
+            assert_eq!(p.position(now + Duration::from_secs(1)), expected);
+        }
+    }
+
     #[test]
     fn deadline_is_not_reset_by_art_or_timeline() {
         let mut p = Playback::default();
