@@ -13,18 +13,31 @@ fn fake_track(title: &str) -> Snapshot {
 #[test]
 fn fixed_source_prefers_playing_tab_even_when_paused_is_current() {
     let chrome = Source::parse("Chrome");
-    let paused = chrome.rank("Chrome", Status::Paused, true);
-    let playing = chrome.rank("chrome.exe", Status::Playing, false);
+    let policy = MediaPolicy {
+        excluded: vec!["chrome".into()],
+        ..MediaPolicy::default()
+    };
+    let paused = chrome.rank("chrome", Status::Paused, true, &policy);
+    let playing = chrome.rank("chrome.exe", Status::Playing, false, &policy);
     assert!(paused.is_some() && playing > paused);
-    assert!(chrome.rank("msedge.exe", Status::Playing, true).is_none());
+    assert!(
+        chrome
+            .rank("msedge.exe", Status::Playing, true, &policy)
+            .is_none()
+    );
     assert!(
         Source::parse("edge")
-            .rank("Microsoft.MicrosoftEdge", Status::Playing, false)
+            .rank("microsoft.microsoftedge", Status::Playing, false, &policy)
             .is_some()
     );
     assert!(
         Source::parse("spotify")
-            .rank("SpotifyAB.SpotifyMusic!Spotify", Status::Paused, false)
+            .rank(
+                "spotifyab.spotifymusic!spotify",
+                Status::Paused,
+                false,
+                &policy
+            )
             .is_some()
     );
 }
@@ -32,25 +45,158 @@ fn fixed_source_prefers_playing_tab_even_when_paused_is_current() {
 #[test]
 fn auto_prefers_playing_spotify_and_current_breaks_ties() {
     let auto = Source::parse("auto");
-    let spotify = auto.rank("Spotify", Status::Playing, false);
-    let current = auto.rank("Chrome", Status::Playing, true);
+    let policy = MediaPolicy::default();
+    let spotify = auto.rank("spotify", Status::Playing, false, &policy);
+    let current = auto.rank("chrome", Status::Playing, true, &policy);
     assert!(spotify > current);
-    assert!(current > auto.rank("Edge", Status::Playing, false));
-    assert!(current > auto.rank("Spotify", Status::Paused, true));
+    assert!(current > auto.rank("edge", Status::Playing, false, &policy));
+    assert!(current > auto.rank("spotify", Status::Paused, true, &policy));
     assert!(
-        auto.rank("Chrome", Status::Paused, true) > auto.rank("Spotify", Status::Paused, false)
+        auto.rank("chrome", Status::Paused, true, &policy)
+            > auto.rank("spotify", Status::Paused, false, &policy)
     );
 }
 
 #[test]
 fn current_is_strict_and_closed_sessions_cannot_survive() {
     let current = Source::parse("current");
-    assert!(current.rank("Chrome", Status::Paused, true).is_some());
-    assert!(current.rank("Chrome", Status::Playing, false).is_none());
+    let policy = MediaPolicy::default();
+    assert!(
+        current
+            .rank("chrome", Status::Paused, true, &policy)
+            .is_some()
+    );
+    assert!(
+        current
+            .rank("chrome", Status::Playing, false, &policy)
+            .is_none()
+    );
     for status in [Status::Closed, Status::Stopped] {
-        assert!(current.rank("Chrome", status, true).is_none());
-        assert!(Source::Auto.rank("Spotify", status, true).is_none());
+        assert!(current.rank("chrome", status, true, &policy).is_none());
+        assert!(
+            Source::Auto
+                .rank("spotify", status, true, &policy)
+                .is_none()
+        );
     }
+}
+
+fn candidate(id: u64, app: &str, status: Status, current: bool) -> Option<Candidate<'_>> {
+    Some(Candidate {
+        id,
+        app,
+        status,
+        current,
+    })
+}
+
+#[test]
+fn ordered_auto_priority_supports_exact_ids_and_skips_unreadable_entries() {
+    let shared = Shared::new(Source::Auto);
+    let mut request = shared.next(Instant::now()).unwrap();
+    request.policy = Arc::new(MediaPolicy {
+        priority: vec!["demo.player!main".into(), "chrome".into(), "spotify".into()],
+        excluded: vec!["demo.player!blocked".into(), "edge".into()],
+        sticky: false,
+    });
+    let options = |status| {
+        [
+            None,
+            candidate(1, "demo.player!blocked", Status::Playing, true),
+            candidate(2, "spotify", Status::Playing, true),
+            candidate(3, "demo.player!main.extra", Status::Playing, true),
+            candidate(4, "chrome.exe", Status::Playing, false),
+            candidate(5, "demo.player!main", status, false),
+            candidate(6, "msedge.exe", Status::Playing, true),
+        ]
+    };
+    assert_eq!(
+        choose_session(&request, None, options(Status::Playing)),
+        Some(5)
+    );
+    assert_eq!(
+        choose_session(&request, None, options(Status::Paused)),
+        Some(4)
+    );
+}
+
+#[test]
+fn sticky_holds_a_paused_session_until_it_is_ineligible() {
+    let shared = Shared::new(Source::Auto);
+    let mut request = shared.next(Instant::now()).unwrap();
+    let options = |status| {
+        [
+            candidate(1, "spotify", Status::Playing, true),
+            candidate(2, "chrome", status, false),
+        ]
+    };
+    assert_eq!(
+        choose_session(&request, Some(2), options(Status::Paused)),
+        Some(0)
+    );
+    Arc::make_mut(&mut request.policy).sticky = true;
+    assert_eq!(
+        choose_session(&request, Some(2), options(Status::Paused)),
+        Some(1)
+    );
+    for status in [Status::Stopped, Status::Closed] {
+        assert_eq!(choose_session(&request, Some(2), options(status)), Some(0));
+    }
+    Arc::make_mut(&mut request.policy)
+        .excluded
+        .push("chrome".into());
+    assert_eq!(
+        choose_session(&request, Some(2), options(Status::Paused)),
+        Some(0)
+    );
+}
+
+#[test]
+fn pin_targets_one_tab_and_overrides_source_and_exclusion_until_it_closes() {
+    let shared = Shared::new(Source::Spotify);
+    let mut request = shared.next(Instant::now()).unwrap();
+    Arc::make_mut(&mut request.policy)
+        .excluded
+        .push("chrome".into());
+    request.pin = Some(3);
+    let options = |status| {
+        [
+            candidate(1, "spotify", Status::Playing, true),
+            candidate(2, "chrome", Status::Playing, false),
+            candidate(3, "chrome", status, false),
+        ]
+    };
+    assert_eq!(
+        choose_session(&request, None, options(Status::Paused)),
+        Some(2)
+    );
+    assert_eq!(
+        choose_session(&request, None, options(Status::Closed)),
+        Some(0)
+    );
+    request.source = Source::Auto;
+    assert_eq!(
+        choose_session(&request, None, options(Status::Paused)),
+        Some(2)
+    );
+    request.pin = Some(42);
+    assert_eq!(
+        choose_session(&request, None, options(Status::Paused)),
+        Some(0)
+    );
+}
+
+#[test]
+fn reordering_preserves_identity_and_removed_objects_cannot_reclaim_an_id() {
+    let mut next = 1..;
+    let mut new = |()| next.next().unwrap();
+    let first = reconcile_sessions(Vec::new(), [(100, ()), (200, ())], &mut new);
+    assert_eq!(first, vec![(100, 1), (200, 2)]);
+    let reordered = reconcile_sessions(first, [(200, ()), (100, ()), (200, ())], &mut new);
+    assert_eq!(reordered, vec![(200, 2), (100, 1)]);
+    let removed = reconcile_sessions(reordered, [(200, ())], &mut new);
+    let reopened = reconcile_sessions(removed, [(200, ()), (100, ())], &mut new);
+    assert_eq!(reopened, vec![(200, 2), (100, 3)]);
 }
 
 #[test]
@@ -149,7 +295,7 @@ fn reads_only_encoded_bytes_from_a_synthetic_winrt_stream() {
         .unwrap();
     let shared = Shared::new(Source::Auto);
     let request = shared.next(Instant::now()).unwrap();
-    let bytes = thumbnail(&shared, request, &reference).unwrap();
+    let bytes = thumbnail(&shared, &request, &reference).unwrap();
     assert_eq!(&*bytes, &data);
     stream.Close().unwrap();
 }
@@ -168,8 +314,8 @@ fn coalesces_events_and_only_delivers_the_latest_result_once() {
     let request = shared.next(Instant::now()).unwrap();
     assert_eq!(request.events, CLOCK | MANUAL | MEDIA);
     assert_eq!(shared.next(Instant::now()).unwrap().events, 0);
-    shared.publish(request, fake_track("A"));
-    shared.publish(request, fake_track("B"));
+    shared.publish(&request, fake_track("A"));
+    shared.publish(&request, fake_track("B"));
     assert_eq!(worker.try_recv(), Some(fake_track("B")));
     assert_eq!(worker.try_recv(), None);
     let _guard = shared.lock();
@@ -181,10 +327,10 @@ fn new_track_interrupts_a_cover_read_but_clock_events_do_not() {
     let shared = Shared::new(Source::Auto);
     let request = shared.next(Instant::now()).unwrap();
     shared.signal(CLOCK);
-    assert!(shared.pause(request, Duration::ZERO, SCAN | MEDIA));
+    assert!(shared.pause(&request, Duration::ZERO, SCAN | MEDIA));
     shared.signal(MEDIA);
-    assert!(!shared.pause(request, Duration::ZERO, SCAN | MEDIA));
-    assert!(shared.pause(request, Duration::ZERO, 0));
+    assert!(!shared.pause(&request, Duration::ZERO, SCAN | MEDIA));
+    assert!(shared.pause(&request, Duration::ZERO, 0));
     assert_eq!(shared.next(Instant::now()).unwrap().events, CLOCK | MEDIA);
 }
 
@@ -195,18 +341,119 @@ fn switch_rejects_late_results_and_empty_sessions_clear_the_display() {
         shared: shared.clone(),
     };
     let old = shared.next(Instant::now()).unwrap();
-    shared.publish(old, fake_track("A"));
+    shared.publish(&old, fake_track("A"));
     worker.set_source("chrome");
-    assert!(!shared.pause(old, Duration::ZERO, 0));
+    assert!(!shared.pause(&old, Duration::ZERO, 0));
     let new = shared.next(Instant::now()).unwrap();
     assert_eq!(worker.try_recv(), Some(Snapshot::default()));
-    shared.publish(new, fake_track("B"));
-    shared.publish(old, fake_track("A"));
+    shared.publish(&new, fake_track("B"));
+    shared.publish(&old, fake_track("A"));
     assert_eq!(worker.try_recv(), Some(fake_track("B")));
-    shared.publish(new, Snapshot::default());
+    shared.publish(&new, Snapshot::default());
     assert_eq!(worker.try_recv(), Some(Snapshot::default()));
     drop(worker);
     assert!(shared.next(Instant::now()).is_none());
+}
+
+fn menu_session(id: u64) -> SessionInfo {
+    SessionInfo {
+        id,
+        app: "Chrome".into(),
+        title: "Test tab".into(),
+        playing: false,
+        selected: true,
+        pinned: false,
+    }
+}
+
+#[test]
+fn configure_keeps_a_pin_until_source_changes_and_set_source_always_unpins() {
+    let shared = Arc::new(Shared::new(Source::Auto));
+    let worker = MediaWorker {
+        shared: shared.clone(),
+    };
+    let request = shared.next(Instant::now()).unwrap();
+    assert!(shared.publish_sessions(&request, vec![menu_session(1)].into(), false));
+    worker.pin(Some(1));
+    let pinned = shared.next(Instant::now()).unwrap();
+    assert_eq!(pinned.pin, Some(1));
+    assert!(worker.sessions()[0].pinned);
+
+    let mut policy = MediaPolicy::default();
+    worker.configure(" Auto ", &policy);
+    assert_eq!(shared.next(Instant::now()).unwrap().events, 0);
+    policy.sticky = true;
+    worker.configure("auto", &policy);
+    let configured = shared.next(Instant::now()).unwrap();
+    assert_eq!(configured.pin, Some(1));
+    assert_eq!(*configured.policy, policy);
+    assert!(!shared.pause(&pinned, Duration::ZERO, 0));
+
+    worker.configure("chrome", &policy);
+    assert_eq!(shared.next(Instant::now()).unwrap().pin, None);
+    assert!(!worker.sessions()[0].pinned);
+    worker.pin(Some(1));
+    worker.set_source("chrome");
+    assert_eq!(shared.next(Instant::now()).unwrap().pin, None);
+    worker.pin(Some(1));
+    worker.pin(None);
+    assert_eq!(shared.next(Instant::now()).unwrap().pin, None);
+}
+
+#[test]
+fn session_cache_drops_stale_publications_and_rejects_outdated_menu_ids() {
+    let shared = Arc::new(Shared::new(Source::Auto));
+    let worker = MediaWorker {
+        shared: shared.clone(),
+    };
+    let old = shared.next(Instant::now()).unwrap();
+    assert!(shared.publish_sessions(&old, vec![menu_session(1)].into(), false));
+    worker.pin(Some(1));
+    let pinned = shared.next(Instant::now()).unwrap();
+    assert!(!shared.publish_sessions(&old, Arc::default(), true));
+    assert!(worker.sessions()[0].pinned);
+
+    assert!(shared.publish_sessions(&pinned, vec![menu_session(2)].into(), true));
+    worker.pin(Some(1));
+    let fallback = shared.next(Instant::now()).unwrap();
+    assert_eq!(fallback.pin, None);
+    assert_eq!(fallback.events, 0);
+    let mut locked = shared.lock();
+    assert!(worker.sessions().is_empty());
+    locked.sessions_at = Some(Instant::now() - EXPIRE);
+    drop(locked);
+    assert!(worker.sessions().is_empty());
+    worker.pin(Some(2));
+    assert_eq!(shared.next(Instant::now()).unwrap().pin, None);
+}
+
+#[test]
+fn supplemental_title_poll_is_non_waiting_and_cancels_on_timeout_or_drop() {
+    let now = Instant::now();
+    let canceled = Arc::new(AtomicU64::new(0));
+    let new_read = || {
+        let canceled = canceled.clone();
+        TitleRead {
+            id: 1,
+            deadline: now + IO_TIMEOUT,
+            step: Box::new(move |cancel| {
+                if cancel {
+                    canceled.fetch_add(1, Ordering::Relaxed);
+                    Poll::Ready(None)
+                } else {
+                    Poll::Pending
+                }
+            }),
+            finished: false,
+        }
+    };
+    let mut read = new_read();
+    assert_eq!(read.poll(now), Poll::Pending);
+    assert_eq!(read.poll(now + IO_TIMEOUT), Poll::Ready(None));
+    drop(read);
+    assert_eq!(canceled.load(Ordering::Relaxed), 1);
+    drop(new_read());
+    assert_eq!(canceled.load(Ordering::Relaxed), 2);
 }
 
 #[test]
@@ -216,7 +463,7 @@ fn stalled_backend_expires_even_after_the_last_result_was_consumed() {
         shared: shared.clone(),
     };
     let request = shared.next(Instant::now()).unwrap();
-    shared.publish(request, fake_track("A"));
+    shared.publish(&request, fake_track("A"));
     assert!(worker.try_recv().is_some());
     shared.lock().last_live = Some(Instant::now() - EXPIRE);
     assert_eq!(worker.try_recv(), Some(Snapshot::default()));
@@ -232,8 +479,8 @@ fn live_manager_connects_and_registers_both_events() {
         let _apartment = Apartment;
         let shared = Arc::new(Shared::new(Source::Current));
         let request = shared.next(Instant::now()).unwrap();
-        let mut monitor = Monitor::connect(&shared, request).expect("GSMTC unavailable");
-        assert!(monitor.update(&shared, request).is_some());
+        let mut monitor = Monitor::connect(&shared, &request).expect("GSMTC unavailable");
+        assert!(monitor.update(&shared, &request).is_some());
         assert!(monitor.current.is_some() && monitor.sessions.is_some());
         assert!(shared.lock().latest.is_some());
     })
@@ -242,6 +489,7 @@ fn live_manager_connects_and_registers_both_events() {
 }
 
 #[test]
+#[ignore = "starts the live Windows GSMTC worker"]
 fn worker_starts_and_releases_its_background_state_without_logging_media() {
     let worker = MediaWorker::start("current");
     let shared = Arc::downgrade(&worker.shared);

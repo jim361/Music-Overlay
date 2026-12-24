@@ -32,6 +32,7 @@ fn window(child: &Child, class: *const u16) -> HWND {
         }
     }
 }
+#[track_caller]
 fn wait_for(mut check: impl FnMut() -> bool) {
     let start = Instant::now();
     while !check() {

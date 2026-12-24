@@ -293,10 +293,19 @@ pub const CMD_CLICK: usize = 5;
 pub const CMD_LOCK: usize = 6;
 pub const CMD_RESET: usize = 7;
 pub const CMD_SOURCE: usize = 20;
+pub const CMD_UNPIN: usize = 29;
+pub const CMD_SESSION: usize = 30;
 pub const CMD_PRESET: usize = 100;
 pub const SOURCES: [&str; 5] = ["auto", "spotify", "chrome", "edge", "current"];
 
-pub fn menu(hwnd: HWND, s: &Settings, visible: bool, hotkey: bool, presets: &[String]) -> usize {
+pub fn menu(
+    hwnd: HWND,
+    s: &Settings,
+    visible: bool,
+    hotkey: bool,
+    presets: &[String],
+    sessions: &[(String, bool)],
+) -> usize {
     let tr = |ko, en| s.tr(ko, en);
     unsafe {
         let menu = CreatePopupMenu();
@@ -342,6 +351,31 @@ pub fn menu(hwnd: HWND, s: &Settings, visible: bool, hotkey: bool, presets: &[St
             MF_POPUP,
             source as usize,
             wide(tr("미디어 소스", "Source")).as_ptr(),
+        );
+        let pins = CreatePopupMenu();
+        item(
+            pins,
+            CMD_UNPIN,
+            tr("고정 해제", "Follow source"),
+            !sessions.iter().any(|(_, pin)| *pin),
+        );
+        AppendMenuW(pins, MF_SEPARATOR, 0, null());
+        if sessions.is_empty() {
+            AppendMenuW(
+                pins,
+                MF_GRAYED,
+                0,
+                wide(tr("감지된 세션 없음", "No sessions detected")).as_ptr(),
+            );
+        }
+        for (i, (label, pinned)) in sessions.iter().take(CMD_PRESET - CMD_SESSION).enumerate() {
+            item(pins, CMD_SESSION + i, &label.replace('&', "&&"), *pinned);
+        }
+        AppendMenuW(
+            menu,
+            MF_POPUP,
+            pins as usize,
+            wide(tr("세션 고정", "Pin session")).as_ptr(),
         );
         let preset = CreatePopupMenu();
         for (i, name) in presets.iter().enumerate() {

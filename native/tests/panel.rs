@@ -25,7 +25,7 @@ impl Dialog {
             active: settings.clone(),
             ..Store::default()
         };
-        let hwnd = panel::open(settings, store.choices(), startup, tx).unwrap();
+        let hwnd = panel::open(&store, vec!["Music.Test".into()], startup, tx).unwrap();
         let dialog = Self(hwnd, rx);
         assert!(unsafe { IsWindowVisible(hwnd) } != 0);
         dialog.quiet();
@@ -259,7 +259,43 @@ fn preview_fields_and_apply_in_order() {
         [0xab03fe; 4]
     );
     d.click(IDOK);
-    assert!(matches!(d.action(), Action::Apply(s) if s == expected));
+    assert!(matches!(d.action(), Action::Apply(s,_) if s == expected));
+    d.closed();
+}
+
+#[test]
+fn media_rules_are_global_editable_and_cancelable() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Dialog::open(Settings::default(), false);
+    d.click(MEDIA);
+    assert_eq!(d.text(PRIORITY), "spotify");
+    assert!(unsafe { IsWindowVisible(d.item(STICKY)) } != 0);
+    d.edit(PRIORITY, " Edge, Spotify,edge ; Chrome ");
+    d.combo(APP_LIST, 3);
+    d.click(PREFER_APP);
+    assert_eq!(d.text(PRIORITY), "music.test, edge, spotify, chrome");
+    d.combo(APP_LIST, 1);
+    d.click(EXCLUDE_APP);
+    assert_eq!(d.text(EXCLUDED), "chrome");
+    d.click(STICKY);
+    d.click(PRESETS);
+    d.select(0);
+    d.preview();
+    d.click(MEDIA);
+    assert_eq!(d.text(PRIORITY), "music.test, edge, spotify");
+    d.click(IDOK);
+    let Action::Apply(_, rules) = d.action() else {
+        panic!("apply")
+    };
+    assert!(rules.media.sticky);
+    assert_eq!(rules.media.excluded, ["chrome"]);
+    assert_eq!(rules.media.priority, ["music.test", "edge", "spotify"]);
+    d.closed();
+
+    let d = Dialog::open(Settings::default(), false);
+    d.click(MEDIA);
+    d.edit(EXCLUDED, "Spotify");
+    d.click(IDCANCEL);
     d.closed();
 }
 
@@ -312,7 +348,7 @@ fn text_effects_preview_colors_limits_presets_and_apply() {
     d.select(3);
     assert_eq!(d.preview(), expected);
     d.click(IDOK);
-    let Action::Apply(applied) = d.action() else {
+    let Action::Apply(applied, _) = d.action() else {
         panic!("expected Apply");
     };
     assert_eq!(applied, expected);
@@ -391,8 +427,19 @@ fn presets_are_updated_locally_and_reset_preserves_startup() {
 fn dialog_keyboard_navigation() {
     let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
     let d = Dialog::open(Settings::default(), false);
+    let first = unsafe { GetNextDlgTabItem(d.0, d.item(GENERAL), 0) };
+    assert_eq!(
+        unsafe { GetDlgCtrlID(first) },
+        LANGUAGE,
+        "first tab stop on General"
+    );
+    let reverse = unsafe { GetKeyState(VK_SHIFT as i32) } < 0;
     d.key(GENERAL, VK_TAB);
-    assert_eq!(unsafe { GetFocus() }, d.item(LANGUAGE));
+    assert_eq!(
+        unsafe { GetFocus() },
+        if reverse { d.item(IDCANCEL) } else { first },
+        "Shift+Tab should wrap to Cancel, Tab should select Language (shift={reverse})"
+    );
     d.key(LANGUAGE, VK_ESCAPE);
     d.closed();
     let d = Dialog::open(Settings::default(), false);
@@ -400,7 +447,7 @@ fn dialog_keyboard_navigation() {
     d.edit(WIDTH, "580");
     let expected = d.preview();
     d.key(WIDTH, VK_RETURN);
-    assert!(matches!(d.action(), Action::Apply(s) if s == expected));
+    assert!(matches!(d.action(), Action::Apply(s,_) if s == expected));
     d.closed();
 }
 

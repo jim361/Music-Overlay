@@ -41,8 +41,8 @@ fn open_settings(app: &mut Desktop, hwnd: &mut HWND, tx: &mpsc::Sender<Action>) 
     }
     let settings = app.store.active.clone();
     match panel::open(
-        settings.clone(),
-        app.store.choices(),
+        &app.store,
+        app.media_apps(),
         game::startup_enabled(),
         tx.clone(),
     ) {
@@ -57,7 +57,10 @@ fn actions(app: &mut Desktop, panel: &mut HWND, rx: &mpsc::Receiver<Action>) {
     for event in rx.try_iter() {
         match event {
             Action::Preview(s) => app.preview(Some(s)),
-            Action::Apply(s) => app.apply(s),
+            Action::Apply(s, rules) => {
+                app.store.media = rules.media;
+                app.apply(s);
+            }
             Action::SavePreset(name, s) => {
                 if app.store.save_preset(&name, s) {
                     app.save()

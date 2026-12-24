@@ -78,6 +78,7 @@ impl Desktop {
             None
         } else {
             let worker = MediaWorker::start(&store.active.source);
+            worker.configure(&store.active.source, &store.media);
             worker.notify_window(shell.hwnd as isize);
             Some(worker)
         };
@@ -153,9 +154,9 @@ impl Desktop {
         let next = settings.normalized();
         if next.source != self.store.active.source {
             self.playback.sample(Snapshot::default(), Instant::now());
-            if let Some(worker) = &self.worker {
-                worker.set_source(&next.source);
-            }
+        }
+        if let Some(worker) = &self.worker {
+            worker.configure(&next.source, &self.store.media);
         }
         self.store.active = next;
         self.playback.muted = false;
@@ -288,16 +289,57 @@ impl Desktop {
         self.playback.toggle(&self.store.active, Instant::now());
         self.dirty = true;
     }
+    pub fn media_apps(&self) -> Vec<String> {
+        self.worker
+            .as_ref()
+            .map(MediaWorker::sessions)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|s| s.app)
+            .collect()
+    }
     fn menu(&mut self) -> bool {
         let mut settings = self.store.active.clone();
         let choices = self.store.choices();
         let names = choices.iter().map(|v| v.0.clone()).collect::<Vec<_>>();
+        // Hold exactly the menu's original IDs while a nested message loop
+        // is open. A browser can close or reorder its sessions meanwhile.
+        let sessions = self
+            .worker
+            .as_ref()
+            .map(MediaWorker::sessions)
+            .unwrap_or_default();
+        let labels: Vec<_> = sessions
+            .iter()
+            .map(|entry| {
+                let state = if entry.playing { "▶" } else { "Ⅱ" };
+                let active = if entry.selected { "● " } else { "" };
+                let clean = |text: &str, count| {
+                    text.chars()
+                        .filter(|c| !c.is_control())
+                        .take(count)
+                        .collect::<String>()
+                };
+                let app = clean(&entry.app, 42);
+                let title = clean(&entry.title, 60);
+                let suffix = if title.is_empty() {
+                    String::new()
+                } else {
+                    format!("  ·  {title}")
+                };
+                (
+                    format!("{active}{state} {app}{suffix}  [#{}]", entry.id),
+                    entry.pinned,
+                )
+            })
+            .collect();
         let id = shell::menu(
             self.shell.hwnd,
             &settings,
             self.shell.visible(),
             self.hotkey,
             &names,
+            &labels,
         );
         match id {
             shell::CMD_SETTINGS => return true,
@@ -322,8 +364,24 @@ impl Desktop {
                 settings.corner = "tl".into();
                 settings.margin = 32;
             }
+            shell::CMD_UNPIN..shell::CMD_PRESET => {
+                let pin = if id == shell::CMD_UNPIN {
+                    None
+                } else if let Some(session) = sessions.get(id - shell::CMD_SESSION) {
+                    Some(session.id)
+                } else {
+                    return false;
+                };
+                if let Some(worker) = &self.worker {
+                    worker.pin(pin);
+                }
+                return false;
+            }
             id if (shell::CMD_SOURCE..shell::CMD_SOURCE + shell::SOURCES.len()).contains(&id) => {
                 settings.source = shell::SOURCES[id - shell::CMD_SOURCE].into();
+                if let Some(worker) = &self.worker {
+                    worker.set_source(&settings.source);
+                }
             }
             id if id >= shell::CMD_PRESET => {
                 let Some((_, s)) = choices.get(id - shell::CMD_PRESET) else {

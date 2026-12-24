@@ -256,11 +256,52 @@ impl Settings {
     }
 }
 
+/// Selection rules are global, independent of the visual preset. These
+/// contain app IDs only, never song titles, session handles or window titles.
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
+#[serde(default)]
+pub struct MediaPolicy {
+    pub priority: Vec<String>,
+    pub excluded: Vec<String>,
+    pub sticky: bool,
+}
+
+impl Default for MediaPolicy {
+    fn default() -> Self {
+        Self {
+            priority: vec!["spotify".into()],
+            excluded: Vec::new(),
+            sticky: false,
+        }
+    }
+}
+
+impl MediaPolicy {
+    pub fn app_list(text: &str) -> Vec<String> {
+        let mut result = Vec::new();
+        for item in text.split([',', ';', '\n']) {
+            let item = item.trim().to_ascii_lowercase();
+            if !item.is_empty()
+                && item.len() <= 512
+                && !item.chars().any(char::is_control)
+                && !result.contains(&item)
+            {
+                result.push(item);
+            }
+            if result.len() == 32 {
+                break;
+            }
+        }
+        result
+    }
+}
+
 #[derive(Default, Debug, Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct Store {
     pub active: Settings,
     pub custom: BTreeMap<String, Settings>,
+    pub media: MediaPolicy,
 }
 
 fn allowed(name: &str) -> bool {
@@ -300,6 +341,8 @@ impl Store {
             Ok(json) => {
                 let mut store: Self = serde_json::from_str(&json)?;
                 store.active = store.active.normalized();
+                store.media.priority = MediaPolicy::app_list(&store.media.priority.join(","));
+                store.media.excluded = MediaPolicy::app_list(&store.media.excluded.join(","));
                 store.custom.retain(|name, s| {
                     *s = std::mem::take(s).normalized();
                     allowed(name)
@@ -371,6 +414,22 @@ mod tests {
             (6, 100, 1)
         );
         assert_eq!((s.outline_color, s.shadow_color), (0x224466, 0xaabbcc));
+    }
+
+    #[test]
+    fn legacy_store_defaults_and_media_rules_roundtrip() {
+        let mut store: Store = serde_json::from_str(r#"{"active":{"source":"edge"}}"#).unwrap();
+        assert_eq!(store.media, MediaPolicy::default());
+        store.media = MediaPolicy {
+            sticky: true,
+            priority: MediaPolicy::app_list("Chrome, spotify; CHROME, , package!Music"),
+            excluded: MediaPolicy::app_list("Edge"),
+        };
+        assert_eq!(store.media.priority, ["chrome", "spotify", "package!music"]);
+        let path = std::env::temp_dir().join(format!("music-rules-{}.json", std::process::id()));
+        store.save(&path).unwrap();
+        assert_eq!(Store::load(&path).unwrap(), store);
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

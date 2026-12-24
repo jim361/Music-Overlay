@@ -7,7 +7,7 @@ use std::{
     sync::mpsc::Sender,
 };
 
-use music_overlay::config::{BUILTINS, Settings};
+use music_overlay::config::{BUILTINS, MediaPolicy, Settings, Store};
 use windows_sys::{
     Win32::{
         Foundation::{HWND, LPARAM, RECT, WPARAM},
@@ -25,10 +25,15 @@ use windows_sys::{
     core::{PCWSTR, w},
 };
 
+#[derive(Debug, Default)]
+pub struct Rules {
+    pub media: MediaPolicy,
+}
+
 #[derive(Debug)]
 pub enum Action {
     Preview(Settings),
-    Apply(Settings),
+    Apply(Settings, Box<Rules>),
     SavePreset(String, Settings),
     DeletePreset(String),
     Startup(bool),
@@ -42,6 +47,7 @@ pub(super) mod id {
     pub const STYLE: i32 = 12;
     pub const PRESETS: i32 = 13;
     pub const EFFECTS: i32 = 14;
+    pub const MEDIA: i32 = 15;
     pub const LANGUAGE: i32 = 20;
     pub const SOURCE: i32 = 21;
     pub const DISPLAY: i32 = 22;
@@ -83,6 +89,12 @@ pub(super) mod id {
     pub const SAVE: i32 = 72;
     pub const DELETE: i32 = 73;
     pub const RESET: i32 = 80;
+    pub const PRIORITY: i32 = 81;
+    pub const EXCLUDED: i32 = 82;
+    pub const STICKY: i32 = 83;
+    pub const APP_LIST: i32 = 84;
+    pub const PREFER_APP: i32 = 85;
+    pub const EXCLUDE_APP: i32 = 86;
     pub const SWATCH: i32 = 100; // + color edit ID
     pub const PICK: i32 = 200; // + color edit ID
     pub const SPIN: i32 = 300; // + numeric edit ID
@@ -92,6 +104,7 @@ use id::*;
 type Label = (&'static str, &'static str);
 type Bounds = [i32; 4]; // x, y, width, height in dialog units
 const ALWAYS: i32 = 0;
+const LAST_PAGE: i32 = MEDIA;
 const EMPTY: Label = ("", "");
 const SS_ETCHEDHORZ: u32 = 0x10;
 const SS_NOTIFY: u32 = 0x100;
@@ -122,6 +135,7 @@ struct Ui {
     controls: Vec<Control>,
     page: i32,
     fonts: Vec<String>,
+    apps: Vec<String>,
 }
 
 impl Ui {
@@ -140,8 +154,8 @@ impl Ui {
     }
 
     fn text(&self, id: i32) -> String {
-        // Longest input is a 64-character profile name (up to 128 UTF-16 units).
-        let mut buf = [0u16; 129];
+        let len = unsafe { GetWindowTextLengthW(self.item(id)) }.clamp(0, 32767);
+        let mut buf = vec![0u16; len as usize + 1];
         let n = unsafe { GetDlgItemTextW(self.hwnd, id, buf.as_mut_ptr(), buf.len() as i32) };
         String::from_utf16_lossy(&buf[..n as usize])
     }
@@ -164,7 +178,7 @@ impl Ui {
 
     fn show_page(&self, page: i32) {
         unsafe {
-            CheckRadioButton(self.hwnd, GENERAL, EFFECTS, page);
+            CheckRadioButton(self.hwnd, GENERAL, LAST_PAGE, page);
             for c in &self.controls {
                 let show = c.page == ALWAYS || c.page == page;
                 ShowWindow(self.item(c.id), if show { SW_SHOWNA } else { SW_HIDE });
@@ -181,6 +195,12 @@ impl Ui {
         label: Label,
     ) -> Result<(), String> {
         let [left, top, width, height] = bounds;
+        // Page content shares a coordinate system to the right of the navigation.
+        let (left, top) = if (GENERAL..=LAST_PAGE).contains(&id) {
+            (left, top)
+        } else {
+            (left + 82, top - 24)
+        };
         let mut r = RECT {
             left,
             top,
@@ -192,7 +212,7 @@ impl Ui {
         } else {
             id
         };
-        let edge = if matches!(id, SECONDS | MARGIN..=OPACITY | TITLE_SIZE..=META_SIZE | OUTLINE_COLOR..=ACCENT | SHADOW_OPACITY | SHADOW_DISTANCE | LIST | NAME)
+        let edge = if matches!(id, SECONDS | MARGIN..=OPACITY | TITLE_SIZE..=META_SIZE | OUTLINE_COLOR..=ACCENT | SHADOW_OPACITY | SHADOW_DISTANCE | LIST | NAME | PRIORITY | EXCLUDED)
         {
             WS_EX_CLIENTEDGE
         } else {
@@ -318,13 +338,17 @@ impl Ui {
     }
 
     fn build(&mut self) -> Result<(), String> {
-        for (id, x, width, text) in [
-            (GENERAL, 12, 48, ("일반", "General")),
-            (LAYOUT, 64, 52, ("레이아웃", "Layout")),
-            (STYLE, 120, 66, ("글꼴과 색", "Font && colors")),
-            (EFFECTS, 190, 52, ("글자 효과", "Effects")),
-            (PRESETS, 246, 50, ("프리셋", "Presets")),
-        ] {
+        for (index, (id, text)) in [
+            (GENERAL, ("일반", "General")),
+            (MEDIA, ("미디어", "Media")),
+            (LAYOUT, ("레이아웃", "Layout")),
+            (STYLE, ("글꼴과 색", "Font && colors")),
+            (EFFECTS, ("글자 효과", "Effects")),
+            (PRESETS, ("프리셋", "Presets")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let first = if id == GENERAL {
                 WS_GROUP | WS_TABSTOP
             } else {
@@ -334,7 +358,7 @@ impl Ui {
                 id,
                 w!("BUTTON"),
                 first | (BS_AUTORADIOBUTTON | BS_PUSHLIKE) as u32,
-                [x, 9, width, 19],
+                [10, 12 + index as i32 * 25, 74, 21],
                 text,
             )?;
         }
@@ -370,6 +394,62 @@ impl Ui {
                 "Start with Windows (takes effect immediately)",
             ),
         )?;
+
+        self.page = MEDIA;
+        self.group(36, 116, ("자동 선택 규칙", "Automatic selection"))?;
+        self.label(
+            [24, 48, 260, 13],
+            (
+                "우선순위 (왼쪽부터, 쉼표로 구분)",
+                "Priority (first to last, comma separated)",
+            ),
+        )?;
+        self.label(
+            [24, 84, 260, 13],
+            ("제외할 앱 (쉼표로 구분)", "Excluded apps (comma separated)"),
+        )?;
+        for (id, y) in [(PRIORITY, 62), (EXCLUDED, 98)] {
+            self.add(
+                id,
+                w!("EDIT"),
+                WS_TABSTOP | ES_AUTOHSCROLL as u32,
+                [24, y, 260, 16],
+                EMPTY,
+            )?;
+            self.msg(id, EM_SETLIMITTEXT, 16500, 0);
+        }
+        self.toggle(
+            STICKY,
+            24,
+            118,
+            260,
+            (
+                "일시정지해도 현재 세션 유지",
+                "Keep the selected session when paused",
+            ),
+        )?;
+        self.label(
+            [24, 135, 260, 13],
+            (
+                "일반 → 미디어 소스가 자동일 때 적용됩니다.",
+                "Applies when General → Media source is Automatic.",
+            ),
+        )?;
+        self.label(
+            [12, 159, 284, 13],
+            (
+                "앱 추가 (세션 고정은 트레이 메뉴에서)",
+                "Add an app. Pin a session from the tray menu.",
+            ),
+        )?;
+        self.combo(APP_LIST, 12, 175, 142)?;
+        self.button(PREFER_APP, [159, 174, 66, 18], ("우선 추가", "Prioritize"))?;
+        self.button(EXCLUDE_APP, [230, 174, 66, 18], ("제외 추가", "Exclude"))?;
+        for app in &self.apps {
+            self.msg(APP_LIST, CB_ADDSTRING, 0, wide(app).as_ptr() as isize);
+        }
+        self.msg(APP_LIST, CB_SETCURSEL, 0, 0);
+        self.msg(APP_LIST, CB_SETDROPPEDWIDTH, 300, 0);
 
         self.page = LAYOUT;
         self.group(
@@ -643,6 +723,7 @@ fn valid_name(name: &str) -> bool {
 
 struct Draft {
     settings: Settings,
+    rules: Rules,
     presets: Vec<(String, Settings)>,
     palette: [u32; 16],
 }
@@ -665,6 +746,7 @@ impl Panel {
     fn refresh(&self, d: &Draft) {
         let ui = &self.ui;
         let s = &d.settings;
+        self.show_media(&d.rules.media);
         let title = s.tr("Music Overlay 설정", "Music Overlay Settings");
         unsafe {
             SetWindowTextW(ui.hwnd, wide(title).as_ptr());
@@ -812,6 +894,12 @@ impl Panel {
         }
     }
 
+    fn show_media(&self, media: &MediaPolicy) {
+        self.ui.set(PRIORITY, &media.priority.join(", "));
+        self.ui.set(EXCLUDED, &media.excluded.join(", "));
+        self.ui.check(STICKY, media.sticky);
+    }
+
     fn preset_buttons(&self, d: &Draft) {
         let ui = &self.ui;
         let input = ui.text(NAME);
@@ -898,13 +986,35 @@ impl Panel {
         match (id, code) {
             (IDOK | IDCANCEL, BN_CLICKED) => {
                 if id == IDOK {
-                    self.emit(Action::Apply(d.settings.clone()));
+                    self.emit(Action::Apply(
+                        d.settings.clone(),
+                        Box::new(std::mem::take(&mut d.rules)),
+                    ));
                 }
                 unsafe {
                     DestroyWindow(ui.hwnd);
                 }
             }
-            (GENERAL..=EFFECTS, BN_CLICKED) => ui.show_page(id),
+            (GENERAL..=LAST_PAGE, BN_CLICKED) => ui.show_page(id),
+            (STICKY, BN_CLICKED) => d.rules.media.sticky = ui.checked(STICKY),
+            (PRIORITY, EN_CHANGE) => d.rules.media.priority = MediaPolicy::app_list(&ui.text(id)),
+            (EXCLUDED, EN_CHANGE) => d.rules.media.excluded = MediaPolicy::app_list(&ui.text(id)),
+            (PREFER_APP | EXCLUDE_APP, BN_CLICKED) => {
+                let index = ui.msg(APP_LIST, CB_GETCURSEL, 0, 0) as usize;
+                if let Some(app) = ui.apps.get(index) {
+                    let m = &mut d.rules.media;
+                    m.priority.retain(|v| v != app);
+                    m.excluded.retain(|v| v != app);
+                    let list = if id == PREFER_APP {
+                        &mut m.priority
+                    } else {
+                        &mut m.excluded
+                    };
+                    list.insert(0, app.clone());
+                    list.truncate(32);
+                    self.show_media(m);
+                }
+            }
             (STARTUP, BN_CLICKED) => self.emit(Action::Startup(ui.checked(id))),
             (NAME, EN_CHANGE) => self.preset_buttons(d),
             (SAVE | DELETE, BN_CLICKED) => self.edit_preset(id, d),
@@ -919,6 +1029,7 @@ impl Panel {
             }
             (RESET, BN_CLICKED) => {
                 d.settings = Settings::default();
+                d.rules = Rules::default();
                 self.preset_list(d, None);
                 self.refresh(d);
                 self.emit(Action::Preview(d.settings.clone()));
@@ -1113,11 +1224,29 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
 /// Open a modeless settings dialog on the calling UI thread. The returned
 /// handle is valid until the dialog closes. Destruction never posts WM_QUIT.
 pub fn open(
-    settings: Settings,
-    presets: Vec<(String, Settings)>,
+    store: &Store,
+    sessions: Vec<String>,
     startup: bool,
     send: Sender<Action>,
 ) -> Result<HWND, String> {
+    let settings = store.active.clone();
+    let presets = store.choices();
+    let mut apps = vec![
+        "spotify".to_string(),
+        "chrome".to_string(),
+        "edge".to_string(),
+    ];
+    for app in sessions {
+        let key = app.to_ascii_lowercase();
+        if !key.is_empty()
+            && !key.contains([',', ';'])
+            && !key.chars().any(char::is_control)
+            && key.len() <= 512
+            && !apps.contains(&key)
+        {
+            apps.push(key);
+        }
+    }
     let template = Template {
         header: DLGTEMPLATE {
             style: WS_POPUP
@@ -1125,8 +1254,8 @@ pub fn open(
                 | WS_SYSMENU
                 | (DS_MODALFRAME | DS_CENTER | DS_SETFONT) as u32,
             dwExtendedStyle: WS_EX_APPWINDOW,
-            cx: 308,
-            cy: 252,
+            cx: 390,
+            cy: 228,
             ..Default::default()
         },
         menu_class_title: [0; 3],
@@ -1161,6 +1290,7 @@ pub fn open(
         controls: Vec::new(),
         page: ALWAYS,
         fonts: fonts(hwnd, &settings, &presets),
+        apps,
     };
     if let Err(error) = ui.build() {
         unsafe {
@@ -1175,6 +1305,9 @@ pub fn open(
         closed: Cell::new(false),
         draft: RefCell::new(Draft {
             settings,
+            rules: Rules {
+                media: store.media.clone(),
+            },
             presets,
             palette: [0xffffff; 16],
         }),
