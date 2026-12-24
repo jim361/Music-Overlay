@@ -2,6 +2,7 @@ use crate::{
     game,
     media::{MediaWorker, Snapshot},
     playback::{Playback, has_media},
+    profiles::Profiles,
     render::{Content, Renderer},
     shell::{self, Shell},
 };
@@ -27,6 +28,7 @@ pub struct Desktop {
     pub running: bool,
     worker: Option<MediaWorker>,
     playback: Playback,
+    profiles: Profiles,
     renderer: Renderer,
     path: Option<PathBuf>,
     hotkey: bool,
@@ -106,6 +108,7 @@ impl Desktop {
             store,
             worker,
             playback,
+            profiles: Profiles::default(),
             path,
             hotkey,
             renderer: Renderer::new(),
@@ -129,6 +132,7 @@ impl Desktop {
         let through = self
             .preview
             .as_ref()
+            .or_else(|| self.profiles.overlay())
             .unwrap_or(&self.store.active)
             .click_through;
         if let Err(e) = game::apply_input(self.shell.hwnd, through)
@@ -165,6 +169,9 @@ impl Desktop {
     }
     pub fn preview(&mut self, next: Option<Settings>) {
         self.preview = next.map(Settings::normalized);
+        if self.preview.is_none() {
+            self.profiles.invalidate();
+        }
         self.input();
         self.dirty = true;
     }
@@ -211,10 +218,23 @@ impl Desktop {
         if self.dirty || !self.tray_ok {
             self.tooltip(now, false);
         }
-        let s = self.preview.as_ref().unwrap_or(&self.store.active);
-        if self.preview.is_none() && !self.playback.visible(s, now) {
+        let watching = self.store.game_auto && !self.store.game_rules.is_empty();
+        let idle_ms = if watching { 600 } else { 1000 };
+        if self.preview.is_none() && self.drag.is_none() && self.profiles.poll(&self.store, now) {
+            self.input();
+            if self.profiles.overlay().is_some() {
+                self.playback.enter_profile(now);
+            }
+            self.dirty = true;
+        }
+        let s = self
+            .preview
+            .as_ref()
+            .or_else(|| self.profiles.overlay())
+            .unwrap_or(&self.store.active);
+        if self.preview.is_none() && (self.profiles.hidden() || !self.playback.visible(s, now)) {
             self.shell.show(false);
-            self.shell.schedule(1000);
+            self.shell.schedule(idle_ms);
             self.dirty = false;
             self.last_frame = None;
             return Ok(());
@@ -266,7 +286,7 @@ impl Desktop {
             } else if t.playing && (s.show_time || s.show_progress) {
                 400
             } else {
-                1000
+                idle_ms
             });
         let pos = game::place(
             &s.corner,
@@ -286,7 +306,11 @@ impl Desktop {
         Ok(())
     }
     fn toggle(&mut self) {
-        self.playback.toggle(&self.store.active, Instant::now());
+        if self.profiles.hidden() {
+            return;
+        }
+        let s = self.profiles.overlay().unwrap_or(&self.store.active);
+        self.playback.toggle(s, Instant::now());
         self.dirty = true;
     }
     pub fn media_apps(&self) -> Vec<String> {
@@ -335,13 +359,25 @@ impl Desktop {
             .collect();
         let id = shell::menu(
             self.shell.hwnd,
-            &settings,
+            self.profiles.overlay().unwrap_or(&settings),
             self.shell.visible(),
             self.hotkey,
             &names,
             &labels,
+            shell::GameMenu {
+                enabled: self.store.game_auto,
+                has_rules: !self.store.game_rules.is_empty(),
+                active: self.profiles.name(),
+            },
         );
         match id {
+            shell::CMD_GAME_AUTO => {
+                self.store.game_auto = !self.store.game_auto;
+                self.profiles.invalidate();
+                self.dirty = true;
+                self.save();
+                return false;
+            }
             shell::CMD_SETTINGS => return true,
             shell::CMD_EXIT => {
                 self.running = false;
@@ -405,7 +441,11 @@ impl Desktop {
             WM_RBUTTONUP => return self.menu(),
             WM_HOTKEY if wp == game::HOTKEY_ID as usize => self.toggle(),
             WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => self.dirty = true,
-            WM_LBUTTONDOWN if !self.store.active.locked && self.preview.is_none() => {
+            WM_LBUTTONDOWN
+                if !self.store.active.locked
+                    && self.preview.is_none()
+                    && self.profiles.name().is_none() =>
+            {
                 let rect = self.shell.rect();
                 let pos = shell::cursor();
                 self.drag = Some(POINT {
@@ -452,6 +492,54 @@ impl Drop for Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "Needs a stable, accessible foreground app on an interactive Windows desktop"]
+    fn live_game_rules_change_input_hide_and_restore_without_touching_settings() {
+        use windows_sys::Win32::{
+            Foundation::CloseHandle,
+            System::Threading::{
+                OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+            },
+        };
+        // Use the current app as a stand-in for a game. Never move focus, log
+        // its name, write a profile to disk, display a card or send it input.
+        let mut app = Desktop::start(true, true).unwrap().unwrap();
+        let mut path = vec![0u16; 32768];
+        let mut len = path.len() as u32;
+        unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            assert!(!handle.is_null(), "foreground app is unavailable");
+            let ok = QueryFullProcessImageNameW(handle, 0, path.as_mut_ptr(), &mut len);
+            CloseHandle(handle);
+            assert_ne!(ok, 0);
+        }
+        let exe = music_overlay::foreground::normalize_exe(&String::from_utf16_lossy(
+            &path[..len as usize],
+        ))
+        .expect("invalid executable name");
+        let base = app.store.active.clone();
+        let hwnd = app.shell.hwnd;
+        let through =
+            || unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0 };
+        assert!(!through());
+        app.store.game_auto = true;
+        app.store.game_rules.insert(exe.clone(), "Gaming".into());
+        app.tick().unwrap();
+        assert!(through() && app.last_frame.is_some());
+        app.dispatch(WM_LBUTTONDOWN, 0, 0);
+        assert!(app.drag.is_none());
+        app.store.game_rules.insert(exe, String::new());
+        app.tick().unwrap();
+        assert!(app.profiles.hidden() && app.last_frame.is_none());
+        app.store.game_auto = false;
+        app.tick().unwrap();
+        assert!(!through() && app.last_frame.is_some());
+        assert_eq!(app.store.active, base);
+        assert!(!app.shell.visible());
+    }
 
     #[test]
     fn isolated_overlay_preserves_input_and_reveals_at_full_width() {

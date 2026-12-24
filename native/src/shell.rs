@@ -292,11 +292,18 @@ pub const CMD_REFRESH: usize = 4;
 pub const CMD_CLICK: usize = 5;
 pub const CMD_LOCK: usize = 6;
 pub const CMD_RESET: usize = 7;
+pub const CMD_GAME_AUTO: usize = 8;
 pub const CMD_SOURCE: usize = 20;
 pub const CMD_UNPIN: usize = 29;
 pub const CMD_SESSION: usize = 30;
 pub const CMD_PRESET: usize = 100;
 pub const SOURCES: [&str; 5] = ["auto", "spotify", "chrome", "edge", "current"];
+
+pub struct GameMenu<'a> {
+    pub enabled: bool,
+    pub has_rules: bool,
+    pub active: Option<&'a str>,
+}
 
 pub fn menu(
     hwnd: HWND,
@@ -305,6 +312,7 @@ pub fn menu(
     hotkey: bool,
     presets: &[String],
     sessions: &[(String, bool)],
+    game: GameMenu<'_>,
 ) -> usize {
     let tr = |ko, en| s.tr(ko, en);
     unsafe {
@@ -332,6 +340,19 @@ pub fn menu(
             false,
         );
         item(menu, CMD_SETTINGS, tr("설정…", "Settings…"), false);
+        if game.has_rules {
+            let mut label = tr("게임별 자동 전환", "Auto-switch for games").to_string();
+            if let Some(name) = game.active {
+                label.push_str("  ·  ");
+                if name.is_empty() {
+                    label.push_str(tr("숨김", "Hidden"));
+                    EnableMenuItem(menu, CMD_TOGGLE as u32, MF_BYCOMMAND | MF_GRAYED);
+                } else {
+                    label.push_str(&name.replace('&', "&&"));
+                }
+            }
+            item(menu, CMD_GAME_AUTO, &label, game.enabled);
+        }
         line();
         let source = CreatePopupMenu();
         for (i, label) in [
@@ -383,7 +404,7 @@ pub fn menu(
         }
         AppendMenuW(
             menu,
-            MF_POPUP,
+            MF_POPUP | if game.active.is_some() { MF_GRAYED } else { 0 },
             preset as usize,
             wide(tr("프리셋", "Presets")).as_ptr(),
         );
@@ -397,6 +418,11 @@ pub fn menu(
         );
         item(menu, CMD_LOCK, tr("위치 잠금", "Lock position"), s.locked);
         item(menu, CMD_RESET, tr("위치 초기화", "Reset position"), false);
+        if game.active.is_some() {
+            for id in [CMD_CLICK, CMD_LOCK, CMD_RESET] {
+                EnableMenuItem(menu, id as u32, MF_BYCOMMAND | MF_GRAYED);
+            }
+        }
         line();
         item(menu, CMD_EXIT, tr("종료", "Quit"), false);
         let p = cursor();

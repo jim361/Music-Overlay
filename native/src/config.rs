@@ -302,6 +302,8 @@ pub struct Store {
     pub active: Settings,
     pub custom: BTreeMap<String, Settings>,
     pub media: MediaPolicy,
+    pub game_auto: bool,
+    pub game_rules: BTreeMap<String, String>,
 }
 
 fn allowed(name: &str) -> bool {
@@ -312,6 +314,24 @@ fn allowed(name: &str) -> bool {
 }
 
 impl Store {
+    pub fn normalize_rules(&mut self) {
+        self.game_rules = std::mem::take(&mut self.game_rules)
+            .into_iter()
+            .filter(|(_, name)| {
+                name.is_empty()
+                    || BUILTINS.contains(&name.as_str())
+                    || self.custom.contains_key(name)
+            })
+            .filter_map(|(exe, name)| Some((crate::foreground::normalize_exe(&exe)?, name)))
+            .collect();
+    }
+
+    pub fn remove_preset(&mut self, name: &str) {
+        if self.custom.remove(name).is_some() {
+            self.game_rules.retain(|_, p| p != name);
+        }
+    }
+
     pub fn choices(&self) -> Vec<(String, Settings)> {
         BUILTINS
             .into_iter()
@@ -347,6 +367,7 @@ impl Store {
                     *s = std::mem::take(s).normalized();
                     allowed(name)
                 });
+                store.normalize_rules();
                 Ok(store)
             }
             Err(e) if e.kind() == io::ErrorKind::NotFound => {
@@ -429,6 +450,32 @@ mod tests {
         let path = std::env::temp_dir().join(format!("music-rules-{}.json", std::process::id()));
         store.save(&path).unwrap();
         assert_eq!(Store::load(&path).unwrap(), store);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn game_rules_are_opt_in_and_pruned_with_their_preset() {
+        let mut s: Store = serde_json::from_str(r#"{"active":{"width":321}}"#).unwrap();
+        assert!(!s.game_auto && s.game_rules.is_empty());
+        s.save_preset("Racing", Settings::default());
+        s.game_auto = true;
+        s.game_rules = BTreeMap::from([
+            (r"C:\Games\RACE.EXE".into(), "Racing".into()),
+            ("missing.exe".into(), "deleted".into()),
+            ("invalid".into(), "Gaming".into()),
+            ("hide.exe".into(), String::new()),
+            ("main.exe".into(), "Gaming".into()),
+        ]);
+        s.normalize_rules();
+        assert_eq!(s.game_rules.len(), 3);
+        assert_eq!(s.game_rules["race.exe"], "Racing");
+        s.remove_preset("Racing");
+        assert_eq!(s.game_rules.len(), 2);
+        assert!(s.game_rules["hide.exe"].is_empty());
+        assert_eq!(s.active.width, 321);
+        let path = std::env::temp_dir().join(format!("overlay-games-{}.json", std::process::id()));
+        s.save(&path).unwrap();
+        assert_eq!(Store::load(&path).unwrap(), s);
         fs::remove_file(path).unwrap();
     }
 

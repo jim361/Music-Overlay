@@ -5,6 +5,7 @@ mod game;
 mod media;
 mod panel;
 mod playback;
+mod profiles;
 mod render;
 mod shell;
 
@@ -59,6 +60,9 @@ fn actions(app: &mut Desktop, panel: &mut HWND, rx: &mpsc::Receiver<Action>) {
             Action::Preview(s) => app.preview(Some(s)),
             Action::Apply(s, rules) => {
                 app.store.media = rules.media;
+                app.store.game_auto = rules.game_auto;
+                app.store.game_rules = rules.game_rules;
+                app.store.normalize_rules();
                 app.apply(s);
             }
             Action::SavePreset(name, s) => {
@@ -73,7 +77,7 @@ fn actions(app: &mut Desktop, panel: &mut HWND, rx: &mpsc::Receiver<Action>) {
                 }
             }
             Action::DeletePreset(name) => {
-                app.store.custom.remove(&name);
+                app.store.remove_preset(&name);
                 app.save();
             }
             Action::Startup(on) => {

@@ -1,4 +1,4 @@
-# Music Overlay v0.5.0
+# Music Overlay v0.7.0
 
 Music Overlay is a Windows x64 now-playing card for desktop work and borderless games. It reads Windows media sessions. Open your usual player to control playback. The native build needs no Python runtime, separate sign-in or browser extension.
 
@@ -6,7 +6,7 @@ Music Overlay is a Windows x64 now-playing card for desktop work and borderless 
 
 ## First run
 
-Run `MusicOverlaySetup-v0.5.0-win-x64.exe` or extract the portable ZIP and start `MusicSkinOverlay.exe`. You can move the native EXE on its own. The executables are unsigned and Windows may display a warning. Check the version on [GitHub Releases](https://github.com/jim361/Music-Overlay/releases) before downloading. The older v0.3.0 portable build still requires its `_internal` directory.
+Run `MusicOverlaySetup-v0.7.0-win-x64.exe` or extract the portable ZIP and start `MusicSkinOverlay.exe`. You can move the native EXE on its own. The executables are unsigned and Windows may display a warning. Check the version on [GitHub Releases](https://github.com/jim361/Music-Overlay/releases) before downloading. The older v0.3.0 portable build still requires its `_internal` directory.
 
 Start Spotify or play media in a browser. Right-click the card or tray icon to open Settings. Starting the app a second time opens Settings as well.
 
@@ -16,11 +16,23 @@ Start Spotify or play media in a browser. Right-click the card or tray icon to o
 | Desktop | A persistent card with artwork, title, artist, album, time and progress |
 | Minimal | Cover and title while playing |
 
+## Game rules
+
+Open **Settings → Games** and turn on **Switch automatically for the active game**. It is off by default. Browse for the game executable or type a name such as `Game.exe`. Pick a built-in preset, a saved preset or **Hide overlay**, then choose **Add / update → OK**.
+
+Only the file name is stored. Files with the same name in different folders share the rule. Switching to an unrelated app or closing the game restores the usual settings. Language and media source stay unchanged. Deleting a custom preset also deletes its rules.
+
+While a rule is active, dragging and manual preset and position changes are locked. The hotkey cannot override a hide rule. Turn off **Auto-switch for games** in the tray to restore the usual settings and keep your rules.
+
+## Choosing a session
+
+In **Settings → Media**, set app priority and exclusions for Auto. You can keep the selected session while paused. Use **Pin session** in the tray to follow a specific session. The dot marks the selected session and a check marks a pin. Choose **Follow source** to release it. Pins expire when the session or overlay closes. Browser tabs sharing a single Windows session cannot be selected separately.
+
 ## Controls
 
 - **Ctrl+Alt+O** or a tray click toggles the overlay. Explicitly hiding the card suppresses future notifications until you show it again. If the shortcut is taken, use the tray.
 - Turn off both click-through and position lock in the tray menu and close Settings before dragging. Reset Position restores a visible corner.
-- Choose Auto, Spotify, Chrome, Edge or the current Windows session. Auto prefers a playing Spotify session. Fixed browser choices prefer active playback. Sites sharing an app identity may be indistinguishable.
+- Choose Auto, Spotify, Chrome, Edge or the current Windows session. By default Auto prefers a playing Spotify session. Fixed browser choices prefer active playback. Sites sharing an app identity may be indistinguishable.
 - The card uses the album cover or media thumbnail supplied by the player, even without an album title. Check **Settings → Layout → Album art** if missing. The record icon is a placeholder when no usable image is available.
 - Use Refresh to reload metadata and artwork or Quit to stop the background app.
 

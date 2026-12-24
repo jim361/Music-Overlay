@@ -1,4 +1,6 @@
 //! Modeless settings dialog. The caller pumps IsDialogMessageW on the creating thread.
+#[path = "panel/games.rs"]
+mod games;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap},
@@ -28,6 +30,8 @@ use windows_sys::{
 #[derive(Debug, Default)]
 pub struct Rules {
     pub media: MediaPolicy,
+    pub game_auto: bool,
+    pub game_rules: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug)]
@@ -48,6 +52,7 @@ pub(super) mod id {
     pub const PRESETS: i32 = 13;
     pub const EFFECTS: i32 = 14;
     pub const MEDIA: i32 = 15;
+    pub const GAMES: i32 = 16;
     pub const LANGUAGE: i32 = 20;
     pub const SOURCE: i32 = 21;
     pub const DISPLAY: i32 = 22;
@@ -95,6 +100,13 @@ pub(super) mod id {
     pub const APP_LIST: i32 = 84;
     pub const PREFER_APP: i32 = 85;
     pub const EXCLUDE_APP: i32 = 86;
+    pub const GAME_AUTO: i32 = 87;
+    pub const GAME_EXE: i32 = 88;
+    pub const GAME_BROWSE: i32 = 89;
+    pub const GAME_MODE: i32 = 90;
+    pub const GAME_SET: i32 = 91;
+    pub const GAME_DELETE: i32 = 92;
+    pub const GAME_LIST: i32 = 93;
     pub const SWATCH: i32 = 100; // + color edit ID
     pub const PICK: i32 = 200; // + color edit ID
     pub const SPIN: i32 = 300; // + numeric edit ID
@@ -104,7 +116,7 @@ use id::*;
 type Label = (&'static str, &'static str);
 type Bounds = [i32; 4]; // x, y, width, height in dialog units
 const ALWAYS: i32 = 0;
-const LAST_PAGE: i32 = MEDIA;
+const LAST_PAGE: i32 = GAMES;
 const EMPTY: Label = ("", "");
 const SS_ETCHEDHORZ: u32 = 0x10;
 const SS_NOTIFY: u32 = 0x100;
@@ -212,7 +224,7 @@ impl Ui {
         } else {
             id
         };
-        let edge = if matches!(id, SECONDS | MARGIN..=OPACITY | TITLE_SIZE..=META_SIZE | OUTLINE_COLOR..=ACCENT | SHADOW_OPACITY | SHADOW_DISTANCE | LIST | NAME | PRIORITY | EXCLUDED)
+        let edge = if matches!(id, SECONDS | MARGIN..=OPACITY | TITLE_SIZE..=META_SIZE | OUTLINE_COLOR..=ACCENT | SHADOW_OPACITY | SHADOW_DISTANCE | LIST | NAME | PRIORITY | EXCLUDED | GAME_EXE | GAME_LIST)
         {
             WS_EX_CLIENTEDGE
         } else {
@@ -341,6 +353,7 @@ impl Ui {
         for (index, (id, text)) in [
             (GENERAL, ("일반", "General")),
             (MEDIA, ("미디어", "Media")),
+            (GAMES, ("게임", "Games")),
             (LAYOUT, ("레이아웃", "Layout")),
             (STYLE, ("글꼴과 색", "Font && colors")),
             (EFFECTS, ("글자 효과", "Effects")),
@@ -555,6 +568,7 @@ impl Ui {
         self.label([156, 184, 78, 13], ("거리 (px)", "Distance (px)"))?;
         self.number(SHADOW_DISTANCE, 235, 181, 49)?;
 
+        self.games_page()?;
         self.page = PRESETS;
         self.label([12, 41, 136, 12], ("프리셋 미리보기", "Preview a preset"))?;
         self.add(
@@ -747,6 +761,7 @@ impl Panel {
         let ui = &self.ui;
         let s = &d.settings;
         self.show_media(&d.rules.media);
+        self.show_games(d, None);
         let title = s.tr("Music Overlay 설정", "Music Overlay Settings");
         unsafe {
             SetWindowTextW(ui.hwnd, wide(title).as_ptr());
@@ -958,9 +973,11 @@ impl Panel {
             && self.ui.msg(LIST, LB_GETCURSEL, 0, 0) == i as isize
         {
             d.presets.remove(i);
+            d.rules.game_rules.retain(|_, target| target != &name);
             self.preset_list(d, None);
             self.emit(Action::DeletePreset(name));
         }
+        self.show_games(d, None);
     }
 
     fn choose_color(&self, id: i32, d: &mut Draft) -> Option<u32> {
@@ -996,6 +1013,7 @@ impl Panel {
                 }
             }
             (GENERAL..=LAST_PAGE, BN_CLICKED) => ui.show_page(id),
+            (GAME_AUTO..=GAME_LIST, _) => self.game_command(id, code, d),
             (STICKY, BN_CLICKED) => d.rules.media.sticky = ui.checked(STICKY),
             (PRIORITY, EN_CHANGE) => d.rules.media.priority = MediaPolicy::app_list(&ui.text(id)),
             (EXCLUDED, EN_CHANGE) => d.rules.media.excluded = MediaPolicy::app_list(&ui.text(id)),
@@ -1029,7 +1047,8 @@ impl Panel {
             }
             (RESET, BN_CLICKED) => {
                 d.settings = Settings::default();
-                d.rules = Rules::default();
+                d.rules.media = MediaPolicy::default();
+                d.rules.game_auto = false;
                 self.preset_list(d, None);
                 self.refresh(d);
                 self.emit(Action::Preview(d.settings.clone()));
@@ -1307,6 +1326,8 @@ pub fn open(
             settings,
             rules: Rules {
                 media: store.media.clone(),
+                game_auto: store.game_auto,
+                game_rules: store.game_rules.clone(),
             },
             presets,
             palette: [0xffffff; 16],

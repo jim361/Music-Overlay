@@ -264,6 +264,87 @@ fn preview_fields_and_apply_in_order() {
 }
 
 #[test]
+fn game_rules_edit_without_launching_and_keep_only_file_names() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Dialog::open(Settings::default(), false);
+    d.click(GAMES);
+    assert!(unsafe { IsWindowVisible(d.item(GAME_EXE)) } != 0);
+    assert_eq!(unsafe { IsDlgButtonChecked(d.0, GAME_AUTO) }, BST_UNCHECKED);
+    assert_eq!(d.text(GAME_MODE), "Gaming");
+    d.click(GAME_AUTO);
+    d.edit(GAME_EXE, "launcher.exe --args");
+    assert!(!d.enabled(GAME_SET));
+    d.edit(GAME_EXE, r"C:\Example\Games\My Game.EXE");
+    assert!(d.enabled(GAME_SET));
+    d.click(GAME_SET);
+    assert_eq!(d.text(GAME_EXE), "my game.exe");
+    assert!(d.enabled(GAME_DELETE));
+    d.combo(GAME_MODE, 1);
+    d.click(GAME_SET);
+    assert_eq!(
+        unsafe { SendMessageW(d.item(GAME_LIST), LB_GETCOUNT, 0, 0) },
+        1
+    );
+    d.edit(GAME_EXE, "hidden.exe");
+    d.combo(GAME_MODE, 3);
+    d.click(GAME_SET);
+    assert_eq!(d.text(GAME_MODE), "오버레이 숨김");
+    d.edit(GAME_EXE, "temporary.exe");
+    d.click(GAME_SET);
+    d.click(GAME_DELETE);
+    assert_eq!(
+        unsafe { SendMessageW(d.item(GAME_LIST), LB_GETCOUNT, 0, 0) },
+        2
+    );
+    unsafe {
+        SendMessageW(d.item(GAME_LIST), LB_SETCURSEL, 1, 0);
+    }
+    d.command(GAME_LIST, LBN_SELCHANGE);
+    assert_eq!(d.text(GAME_EXE), "my game.exe");
+    assert_eq!(d.text(GAME_MODE), "Desktop");
+    d.click(GENERAL);
+    d.combo(LANGUAGE, 1);
+    assert_eq!(d.preview().language, "en");
+    d.click(GAMES);
+    assert_eq!(d.text(GAMES), "Games");
+    d.click(IDOK);
+    let Action::Apply(_, rules) = d.action() else {
+        panic!("apply")
+    };
+    assert!(rules.game_auto);
+    assert_eq!(rules.game_rules["my game.exe"], "Desktop");
+    assert_eq!(rules.game_rules["hidden.exe"], "");
+    assert_eq!(rules.game_rules.len(), 2);
+    d.closed();
+}
+
+#[test]
+fn game_rules_follow_custom_preset_save_deletion_and_cancel() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Dialog::open(Settings::default(), false);
+    d.click(PRESETS);
+    d.edit(NAME, "레이싱");
+    d.click(SAVE);
+    assert!(matches!(d.action(), Action::SavePreset(_, _)));
+    d.click(GAMES);
+    d.edit(GAME_EXE, "demo.exe");
+    d.combo(GAME_MODE, 3);
+    assert_eq!(d.text(GAME_MODE), "레이싱");
+    d.click(GAME_SET);
+    d.click(PRESETS);
+    d.click(DELETE);
+    assert!(matches!(d.action(), Action::DeletePreset(_)));
+    d.click(GAMES);
+    assert_eq!(
+        unsafe { SendMessageW(d.item(GAME_LIST), LB_GETCOUNT, 0, 0) },
+        0
+    );
+    d.click(GAME_AUTO);
+    d.click(IDCANCEL);
+    d.closed();
+}
+
+#[test]
 fn media_rules_are_global_editable_and_cancelable() {
     let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
     let d = Dialog::open(Settings::default(), false);

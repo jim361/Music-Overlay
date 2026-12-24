@@ -1,0 +1,183 @@
+//! Game rules are edited in a draft and never launch the selected executable.
+use super::*;
+use music_overlay::foreground::normalize_exe;
+use windows_sys::Win32::UI::Controls::Dialogs::{
+    GetOpenFileNameW, OFN_DONTADDTORECENT, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY,
+    OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+};
+
+impl Ui {
+    pub(super) fn games_page(&mut self) -> Result<(), String> {
+        self.page = GAMES;
+        self.toggle(
+            GAME_AUTO,
+            12,
+            36,
+            284,
+            (
+                "활성 게임에 따라 자동 전환",
+                "Switch automatically for the active game",
+            ),
+        )?;
+        self.label(
+            [12, 55, 279, 13],
+            (
+                "게임 실행 파일 이름 (예: Game.exe)",
+                "Game executable name (e.g. Game.exe)",
+            ),
+        )?;
+        self.add(
+            GAME_EXE,
+            w!("EDIT"),
+            WS_TABSTOP | ES_AUTOHSCROLL as u32,
+            [12, 69, 212, 16],
+            EMPTY,
+        )?;
+        self.msg(GAME_EXE, EM_SETLIMITTEXT, 32767, 0);
+        self.button(GAME_BROWSE, [229, 68, 67, 18], ("찾아보기…", "Browse…"))?;
+        self.combo(GAME_MODE, 12, 91, 143)?;
+        self.button(GAME_SET, [160, 90, 70, 18], ("추가 / 변경", "Add / update"))?;
+        self.button(GAME_DELETE, [235, 90, 61, 18], ("삭제", "Remove"))?;
+        self.add(
+            GAME_LIST,
+            w!("LISTBOX"),
+            WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32,
+            [12, 114, 284, 65],
+            EMPTY,
+        )?;
+        self.label([12,184,284,27],(
+            "게임을 벗어나면 원래 설정으로 돌아옵니다.\r\n경로와 관계없이 같은 이름의 실행 파일에 적용됩니다.",
+            "Switching away restores the previous settings.\r\nThe rule matches the file name in any folder."))?;
+        Ok(())
+    }
+
+    fn browse_game(&self) -> Option<String> {
+        let mut file = vec![0u16; 32_768];
+        let mut dialog = OPENFILENAMEW {
+            lStructSize: size_of::<OPENFILENAMEW>() as u32,
+            hwndOwner: self.hwnd,
+            lpstrFilter: w!("*.exe\0*.exe\0"),
+            lpstrFile: file.as_mut_ptr(),
+            nMaxFile: file.len() as u32,
+            Flags: OFN_DONTADDTORECENT
+                | OFN_EXPLORER
+                | OFN_FILEMUSTEXIST
+                | OFN_HIDEREADONLY
+                | OFN_NOCHANGEDIR
+                | OFN_PATHMUSTEXIST,
+            ..Default::default()
+        };
+        // This is a modal file *picker*. The selected path is neither opened nor stored.
+        if unsafe { GetOpenFileNameW(&mut dialog) } == 0 {
+            return None;
+        }
+        let end = file.iter().position(|&ch| ch == 0)?;
+        normalize_exe(&String::from_utf16(&file[..end]).ok()?)
+    }
+}
+
+impl Panel {
+    pub(super) fn game_controls(&self, d: &Draft) {
+        let ui = &self.ui;
+        let exe = normalize_exe(&ui.text(GAME_EXE));
+        ui.enable(
+            GAME_SET,
+            exe.is_some() && ui.msg(GAME_MODE, CB_GETCURSEL, 0, 0) >= 0,
+        );
+        ui.enable(
+            GAME_DELETE,
+            exe.is_some_and(|key| d.rules.game_rules.contains_key(&key)),
+        );
+    }
+
+    pub(super) fn show_games(&self, d: &Draft, selected: Option<&str>) {
+        let ui = &self.ui;
+        let s = &d.settings;
+        let hidden = s.tr("오버레이 숨김", "Hide overlay");
+        ui.check(GAME_AUTO, d.rules.game_auto);
+        ui.msg(GAME_MODE, CB_RESETCONTENT, 0, 0);
+        for (name, _) in &d.presets {
+            ui.msg(GAME_MODE, CB_ADDSTRING, 0, wide(name).as_ptr() as isize);
+        }
+        ui.msg(GAME_MODE, CB_ADDSTRING, 0, wide(hidden).as_ptr() as isize);
+        ui.msg(GAME_MODE, CB_SETCURSEL, 0, 0);
+        ui.set(GAME_EXE, selected.unwrap_or_default());
+        ui.msg(GAME_LIST, LB_RESETCONTENT, 0, 0);
+        let mut max = 0;
+        for (i, (exe, preset)) in d.rules.game_rules.iter().enumerate() {
+            let value = if preset.is_empty() {
+                hidden
+            } else {
+                preset.as_str()
+            };
+            let row = format!("{exe}    →    {value}");
+            max = max.max(row.chars().count());
+            ui.msg(GAME_LIST, LB_ADDSTRING, 0, wide(&row).as_ptr() as isize);
+            if Some(exe.as_str()) == selected {
+                ui.msg(GAME_LIST, LB_SETCURSEL, i, 0);
+                self.select_game_preset(d, preset);
+            }
+        }
+        let height = ui.msg(GAME_LIST, LB_GETITEMHEIGHT, 0, 0).max(1) as usize;
+        ui.msg(GAME_LIST, LB_SETHORIZONTALEXTENT, max * height, 0);
+        self.game_controls(d);
+    }
+
+    fn select_game_preset(&self, d: &Draft, preset: &str) {
+        let index = d
+            .presets
+            .iter()
+            .position(|(name, _)| name == preset)
+            .unwrap_or(d.presets.len());
+        self.ui.msg(GAME_MODE, CB_SETCURSEL, index, 0);
+    }
+
+    pub(super) fn game_command(&self, id: i32, code: u32, d: &mut Draft) {
+        let ui = &self.ui;
+        match (id, code) {
+            (GAME_AUTO, BN_CLICKED) => d.rules.game_auto = ui.checked(id),
+            (GAME_BROWSE, BN_CLICKED) => {
+                if let Some(exe) = ui.browse_game()
+                    && !self.closed.get()
+                {
+                    ui.set(GAME_EXE, &exe);
+                    if let Some(preset) = d.rules.game_rules.get(&exe) {
+                        self.select_game_preset(d, preset);
+                    }
+                    self.game_controls(d);
+                }
+            }
+            (GAME_LIST, LBN_SELCHANGE) => {
+                let index = ui.msg(GAME_LIST, LB_GETCURSEL, 0, 0) as usize;
+                if let Some((exe, preset)) = d.rules.game_rules.iter().nth(index) {
+                    ui.set(GAME_EXE, exe);
+                    self.select_game_preset(d, preset);
+                    self.game_controls(d);
+                }
+            }
+            (GAME_EXE, EN_CHANGE) | (GAME_MODE, CBN_SELCHANGE) => self.game_controls(d),
+            (GAME_SET | GAME_DELETE, BN_CLICKED) => {
+                let Some(exe) = normalize_exe(&ui.text(GAME_EXE)) else {
+                    return;
+                };
+                if id == GAME_DELETE {
+                    d.rules.game_rules.remove(&exe);
+                    self.show_games(d, None);
+                } else {
+                    let index = ui.msg(GAME_MODE, CB_GETCURSEL, 0, 0) as usize;
+                    if index > d.presets.len() {
+                        return;
+                    }
+                    let name = d
+                        .presets
+                        .get(index)
+                        .map(|(name, _)| name.clone())
+                        .unwrap_or_default();
+                    d.rules.game_rules.insert(exe.clone(), name);
+                    self.show_games(d, Some(&exe));
+                }
+            }
+            _ => {}
+        }
+    }
+}

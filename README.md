@@ -8,7 +8,11 @@ A native Windows now-playing card for borderless games and desktop work. It uses
 
 [한국어 사용법](README.ko.md) · [English guide](README.en.md) · [개발 현황](docs/ROADMAP.md) · [빌드와 검증](docs/RELEASE.md)
 
-## v0.5.0
+## v0.7.0
+
+**설정 → 게임**에서 실행 파일별로 프리셋이나 숨김을 지정할 수 있습니다. 자동 전환은 기본적으로 꺼져 있습니다. **설정 → 미디어**에서 앱 우선순위와 제외 목록을 지정하고, 트레이의 **세션 고정**으로 원하는 곡을 선택하세요.
+
+Use **Settings → Games** to switch presets or hide the card when a game has focus. This is off by default. **Settings → Media** controls automatic selection. **Pin session** in the tray follows one Windows media session until it closes.
 
 - **Gaming** shows a short, click-through notification on a track change.
 - **Desktop** keeps the full card visible.

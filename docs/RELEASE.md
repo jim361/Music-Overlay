@@ -14,8 +14,8 @@
 `native-env.ps1`은 프로젝트 전용 `.tools\cargo`가 있으면 현재 PowerShell에서만 사용한다. 없으면 기존 PATH를 유지한다. 최초 빌드에서 Cargo가 종속성을 받는다. 이후 `build_exe.ps1 -Offline`으로 캐시를 사용할 수 있다. `ISCC.exe`는 프로젝트의 `.tools\inno`, PATH, Program Files의 Inno Setup 6 순서로 찾는다. CI는 [Inno Setup 6.7.4](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_4)의 해시를 확인한 다음 [포터블 옵션](https://jrsoftware.org/inno-setup/documentation/topic_technotes.htm)으로 준비한다.
 
 - `dist\native\MusicSkinOverlay.exe`는 단독 실행 파일이다.
-- `artifacts\MusicSkinOverlay-v0.5.0-win-x64.zip`은 실행 파일, 라이선스, 한영 사용 설명서를 포함한다.
-- `artifacts\MusicOverlaySetup-v0.5.0-win-x64.exe`는 기존 AppId를 유지한 설치 마법사다. 사용자 설정은 설치 디렉터리 밖에 저장된다. 기존 Python 버전의 파일이 남을 수 있으므로 업그레이드 테스트를 거친다.
+- `artifacts\MusicSkinOverlay-v0.7.0-win-x64.zip`은 실행 파일, 라이선스, 한영 사용 설명서를 포함한다.
+- `artifacts\MusicOverlaySetup-v0.7.0-win-x64.exe`는 기존 AppId를 유지한 설치 마법사다. 사용자 설정은 설치 디렉터리 밖에 저장된다. 기존 Python 버전의 파일이 남을 수 있으므로 업그레이드 테스트를 거친다.
 
 ## 테스트
 
@@ -31,11 +31,14 @@ cargo test --locked --all-targets -- --test-threads=1
 화면을 사용할 수 있는 Windows 세션에서만 다음 추가 검사를 실행한다. 실제 앱을 먼저 닫는다. 단축키를 잠깐 점유하며 마지막 검사는 테스트 설정으로 앱과 설정 창을 두 번 연다. 창 테스트는 시작 프로그램 등록을 바꾸지 않는다.
 
 ```powershell
-cargo test --locked --test media --test render -- --ignored --test-threads=1 --nocapture
+cargo test --locked --test media --test render --test session_picker --test artwork -- --ignored --test-threads=1 --nocapture
+cargo test --locked --bin music-overlay live_game_rules -- --ignored --test-threads=1
 cargo test --locked --test window -- --ignored --test-threads=1
 cargo test --locked --test lifecycle -- --ignored --test-threads=1
 Set-Location ..
 ```
+
+세션 선택과 표지 검사는 대표 이미지가 있는 실제 미디어 세션을 준비한다. 활성 창 검사는 일반 앱 하나를 앞에 두고 진행한다. 테스트 창은 숨긴 상태로 전면 앱에만 임시 규칙을 적용한다. 설정 파일을 변경하거나 앱에 입력을 보내지 않는다.
 
 `cargo test --locked --test render -- --ignored preview`는 네이티브 테스트 프레임을 `native\target\render-*.png`로 출력한다.
 

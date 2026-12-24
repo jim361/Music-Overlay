@@ -77,6 +77,14 @@ impl Playback {
             self.changed = Some(now);
         }
     }
+    // Entering a game can show the current song once. An explicit hide wins.
+    #[allow(dead_code)]
+    pub fn enter_profile(&mut self, now: Instant) {
+        if !self.muted && self.track.playing && has_media(&self.track) {
+            self.reveal = Some(now);
+            self.changed = Some(now);
+        }
+    }
     pub fn elapsed(&self, now: Instant) -> u64 {
         self.changed.map_or(1000, |at| {
             now.saturating_duration_since(at).as_millis() as u64
@@ -96,6 +104,22 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn entering_a_game_reveals_once_and_respects_manual_hide() {
+        let mut p = Playback::default();
+        let cfg = Settings::default().preset("Gaming");
+        let t = Instant::now();
+        p.sample(song("A"), t);
+        let later = t + Duration::from_secs(8);
+        assert!(!p.visible(&cfg, later));
+        p.enter_profile(later);
+        assert!(p.visible(&cfg, later));
+        assert!(!p.visible(&cfg, later + Duration::from_secs(5)));
+        p.toggle(&cfg, later);
+        p.enter_profile(later);
+        assert!(!p.visible(&cfg, later));
+    }
+
     #[test]
     fn clock_between_samples_honours_rate_pause_and_end() {
         let mut p = Playback::default();
