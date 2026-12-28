@@ -1,4 +1,4 @@
-# Music Overlay v0.7.0
+# Music Overlay v0.7.1
 
 Music Overlay is a Windows x64 now-playing card for desktop work and borderless games. It reads Windows media sessions. Open your usual player to control playback. The native build needs no Python runtime, separate sign-in or browser extension.
 
@@ -6,7 +6,7 @@ Music Overlay is a Windows x64 now-playing card for desktop work and borderless 
 
 ## First run
 
-Run `MusicOverlaySetup-v0.7.0-win-x64.exe` or extract the portable ZIP and start `MusicSkinOverlay.exe`. You can move the native EXE on its own. The executables are unsigned and Windows may display a warning. Check the version on [GitHub Releases](https://github.com/jim361/Music-Overlay/releases) before downloading. The older v0.3.0 portable build still requires its `_internal` directory.
+Run `MusicOverlaySetup-v0.7.1-win-x64.exe` or extract the portable ZIP and start `MusicSkinOverlay.exe`. You can move the native EXE on its own. Version 0.7.1 includes the VC runtime. The executables are unsigned and Windows may display a warning. Check the version on [GitHub Releases](https://github.com/jim361/Music-Overlay/releases) before downloading. The older v0.3.0 portable build still requires its `_internal` directory.
 
 Start Spotify or play media in a browser. Right-click the card or tray icon to open Settings. Starting the app a second time opens Settings as well.
 
@@ -26,7 +26,7 @@ While a rule is active, dragging and manual preset and position changes are lock
 
 ## Choosing a session
 
-In **Settings → Media**, set app priority and exclusions for Auto. You can keep the selected session while paused. Use **Pin session** in the tray to follow a specific session. The dot marks the selected session and a check marks a pin. Choose **Follow source** to release it. Pins expire when the session or overlay closes. Browser tabs sharing a single Windows session cannot be selected separately.
+In **Settings → Media**, set app priority and exclusions for Auto. You can keep the selected session while paused. Use **Pin session** in the tray to follow a specific session. The dot marks the selected session and a check marks a pin. Choose **Follow source** to release it. Pins expire when the session or overlay closes. A temporary playback status error on the pinned session pauses updates until recovery. Browser tabs sharing a single Windows session cannot be selected separately.
 
 ## Controls
 
@@ -44,7 +44,9 @@ Enable **Show shadow** to set a color, opacity (0–100%) and offset (1–6 px d
 
 Settings previews your changes on the overlay, using sample text when no track is available. Choose a display duration of 1–60 seconds, hide the card while idle, select a corner and margin, or use free placement. Adjust the text width, opacity, font, text alignment, colors and visible elements. Try the automatic accent, scrolling titles or track transition. Leave only the cover checked for an artwork-only card.
 
-Save a named preset to reuse a layout. Selecting a preset previews it. OK applies changes. Cancel, Escape and closing the window discard the preview. Saving, replacing or deleting a preset and toggling Windows startup take effect immediately.
+During preview, close Settings before using the hotkey or changing the source, preset, game switching or position from the tray. A manually hidden card stays hidden after you apply changes.
+
+Save a named preset to reuse a layout. Built-in presets keep the language and source you just selected. Choosing a saved preset manually also restores its saved language and source. OK applies changes. Cancel, Escape and closing the window discard the preview. Saving, replacing or deleting a preset and toggling Windows startup take effect immediately.
 
 Settings live in `%LOCALAPPDATA%\Music Skin Overlay\native.json`. The first run imports compatible values from the old `settings.json` without changing that file. Portable and installed copies share the same profile.
 

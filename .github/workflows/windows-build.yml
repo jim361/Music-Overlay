@@ -51,6 +51,11 @@ jobs:
           $install = Start-Process -WindowStyle Hidden -FilePath $compiler -Wait -PassThru -ArgumentList @('/PORTABLE=1','/CURRENTUSER','/SP-','/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/NOICONS',('/DIR="' + $dir + '"'))
           if ($install.ExitCode -ne 0) { throw 'Inno Setup installation failed' }
           .\scripts\build_installer.ps1 -Version $env:VERSION
+      - name: Verify packaged files and exercise slow media reads
+        shell: pwsh
+        run: |
+          .\scripts\test_release.ps1 -Version $env:VERSION
+          cargo test --locked --manifest-path native/Cargo.toml --test media_burst -- --ignored --test-threads=1
       - uses: actions/upload-artifact@v4
         with:
           name: MusicSkinOverlay-win-x64

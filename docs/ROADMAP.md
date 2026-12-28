@@ -1,6 +1,6 @@
 # Music Overlay 개발 현황
 
-2026-12-24 현재 `develop/v0.7` 브랜치에서 Windows x64용 v0.7.0을 로컬로 빌드했다. 실행 위치는 `dist\native\MusicSkinOverlay.exe`다. v0.7.0은 공개 릴리스 전 단계다. [사용법](../README.ko.md)과 [검증 기록](VALIDATION.md)을 함께 본다.
+2026-12-28 현재 `develop/v0.7` 브랜치에서 Windows x64용 v0.7.1을 로컬로 빌드하고 검증했다. 실행 위치는 `dist\native\MusicSkinOverlay.exe`다. v0.7.1은 공개 릴리스 전 단계다. [사용법](../README.ko.md)과 [검증 기록](VALIDATION.md)을 함께 본다.
 
 ## 제품 기준
 
@@ -17,6 +17,11 @@
 | 05.1 · v0.5.1 | 대기 중 재검색, 재생 배속, 제목 스크롤과 설정 창 반복 검사 | [playback.rs](../native/src/playback.rs) | [안정화](STAGE-05-1.md) |
 | 06 · v0.6.0 | 미디어 우선순위, 제외 목록, 일시정지 유지와 세션 고정 | [media.rs](../native/src/media.rs) | [소스 선택](STAGE-06.md) |
 | 07 · v0.7.0 | 활성 앱별 프리셋·숨김, 전환 해제와 기존 설정 복귀 | [profiles.rs](../native/src/profiles.rs) · [게임 설정](../native/src/panel/games.rs) | [게임별 전환](NATIVE_FOREGROUND.md) |
+| 08 · 배포 | VC 런타임 정적 링크와 패키징 전 의존성 검사 | [빌드](../scripts/build_exe.ps1) | [파트 08](STAGE-08.md) |
+| 09 · 설정 | 언어·소스 보존, 트레이 잠금, 저장 실패 복구 | [설정](../native/src/panel.rs) | [파트 09](STAGE-09.md) |
+| 10 · 미디어 | 세션 고정과 조회 취소, 표지 교체와 시계 보정 | [미디어](../native/src/media.rs) | [파트 10](STAGE-10.md) |
+| 11 · 게임 | 만료 시각 분리, 명시적 숨김, 배경 자동 포인트 | [알림](../native/src/playback.rs) | [파트 11](STAGE-11.md) |
+| 12 · v0.7.1 | 설정 창 종료 오류 수정, 반복·부하·패키지 검증 | [배포 검사](../scripts/test_release.ps1) | [파트 12](STAGE-12.md) |
 | PM · 통합 | 설정 이관, 가시성, 트레이, 창·메시지 처리, 테스트와 패키징 | [main.rs](../native/src/main.rs) · [desktop.rs](../native/src/desktop.rs) | [검증 기록](VALIDATION.md) · [빌드](RELEASE.md) |
 
 ## 단계별 결정
@@ -28,6 +33,7 @@
 4. **v0.5.1 안정화**. 숨김 상태에서 타이머 호출을 줄이고 미디어가 바뀌면 메시지로 깨운다. 배속을 반영하고 실제로 제목이 넘칠 때 스크롤한다. 기준 커밋은 `4c64808`이다.
 5. **v0.6.0 미디어 선택**. 앱 단위 자동 선택 규칙은 저장한다. 한 세션을 직접 고정한 정보는 현재 실행 중에만 유지한다. 기준 커밋은 `bf9d110`이다.
 6. **v0.7.0 게임별 설정**. 자동 전환은 사용자가 켜고 규칙을 추가해야 동작한다. 파일명만 저장한다. 임시 표시 상태는 기본 설정·미디어 선택과 분리한다.
+7. **v0.7.1 배포 전 안정화**. [사전 점검 결과](PRE_RELEASE_REVIEW-v0.7.0.md)에 따라 파트 08~12를 진행했다. 다음 단계는 태그 없는 개발 브랜치 빌드와 별도 Windows 환경에서의 설치 및 실사용 검증이다.
 
 ![표지 색상을 반영한 테스트 카드](images/artwork.png)
 

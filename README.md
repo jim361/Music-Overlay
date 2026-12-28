@@ -8,7 +8,11 @@ A native Windows now-playing card for borderless games and desktop work. It uses
 
 [한국어 사용법](README.ko.md) · [English guide](README.en.md) · [개발 현황](docs/ROADMAP.md) · [빌드와 검증](docs/RELEASE.md)
 
-## v0.7.0
+## v0.7.1
+
+이번 안정화 버전은 VC 런타임을 실행 파일에 포함합니다. 기본 프리셋을 선택할 때 언어와 소스를 유지하고, 표지 지연과 게임 전환에 따른 시간 표시 문제를 수정했습니다. [파트별 검증 기록](docs/STAGE-12.md)을 확인하세요.
+
+This build includes the VC runtime, preserves the current language and source when choosing built-in presets, and keeps playback time and notification deadlines stable across artwork updates and game switches.
 
 **설정 → 게임**에서 실행 파일별로 프리셋이나 숨김을 지정할 수 있습니다. 자동 전환은 기본적으로 꺼져 있습니다. **설정 → 미디어**에서 앱 우선순위와 제외 목록을 지정하고, 트레이의 **세션 고정**으로 원하는 곡을 선택하세요.
 

@@ -9,13 +9,18 @@
 .\scripts\build_exe.ps1
 .\scripts\package_release.ps1
 .\scripts\build_installer.ps1
+.\scripts\test_release.ps1
 ```
+
+배포용 실행 파일은 `x86_64-pc-windows-msvc` 전용 타깃에서 VC 런타임을 정적으로 링크한다. 빌드와 패키징에서 MSVC dumpbin으로 아키텍처와 런타임 의존성을 검사한다. `-CheckOnly`로 실행 파일 복사를 생략할 수 있다. [실행 파일 검사](STAGE-08.md)를 참고한다.
+
+`test_release.ps1`은 EXE와 설치본의 제품 버전, ZIP 항목 수와 각 파일의 SHA-256 일치를 검사한다. 설치 프로그램은 실행하지 않는다. 개발 브랜치의 CI에서는 `-Version dev-<커밋 해시>`를 전달한다. 설치 파일명과 별도로 제품 버전은 Cargo.toml의 값을 사용한다.
 
 `native-env.ps1`은 프로젝트 전용 `.tools\cargo`가 있으면 현재 PowerShell에서만 사용한다. 없으면 기존 PATH를 유지한다. 최초 빌드에서 Cargo가 종속성을 받는다. 이후 `build_exe.ps1 -Offline`으로 캐시를 사용할 수 있다. `ISCC.exe`는 프로젝트의 `.tools\inno`, PATH, Program Files의 Inno Setup 6 순서로 찾는다. CI는 [Inno Setup 6.7.4](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_4)의 해시를 확인한 다음 [포터블 옵션](https://jrsoftware.org/inno-setup/documentation/topic_technotes.htm)으로 준비한다.
 
 - `dist\native\MusicSkinOverlay.exe`는 단독 실행 파일이다.
-- `artifacts\MusicSkinOverlay-v0.7.0-win-x64.zip`은 실행 파일, 라이선스, 한영 사용 설명서를 포함한다.
-- `artifacts\MusicOverlaySetup-v0.7.0-win-x64.exe`는 기존 AppId를 유지한 설치 마법사다. 사용자 설정은 설치 디렉터리 밖에 저장된다. 기존 Python 버전의 파일이 남을 수 있으므로 업그레이드 테스트를 거친다.
+- `artifacts\MusicSkinOverlay-v0.7.1-win-x64.zip`은 실행 파일, 라이선스, 한영 사용 설명서를 포함한다.
+- `artifacts\MusicOverlaySetup-v0.7.1-win-x64.exe`는 기존 AppId를 유지한 설치 마법사다. 사용자 설정은 설치 디렉터리 밖에 저장된다. 기존 Python 버전의 파일이 남을 수 있으므로 업그레이드 테스트를 거친다.
 
 ## 테스트
 
@@ -26,6 +31,7 @@ Set-Location native
 cargo fmt --all -- --check
 cargo clippy --all-targets --locked --no-deps -- -D warnings
 cargo test --locked --all-targets -- --test-threads=1
+cargo test --locked --test media_burst -- --ignored --test-threads=1 --nocapture
 ```
 
 화면을 사용할 수 있는 Windows 세션에서만 다음 추가 검사를 실행한다. 실제 앱을 먼저 닫는다. 단축키를 잠깐 점유하며 마지막 검사는 테스트 설정으로 앱과 설정 창을 두 번 연다. 창 테스트는 시작 프로그램 등록을 바꾸지 않는다.
@@ -52,6 +58,8 @@ Set-Location ..
 python -B scripts\measure_memory.py dist\native\MusicSkinOverlay.exe
 python -B scripts\measure_memory.py dist\native\MusicSkinOverlay.exe --dummy
 ```
+
+`--seconds 120`처럼 5~599초를 지정할 수 있다. 처음 3초를 제외하고 작업 집합과 커밋은 중앙값, 최대 작업 집합은 최댓값을 출력한다. CPU 비율은 커널·사용자 CPU 시간의 합을 표본 간 경과 시간으로 나눈 논리 코어 1개 기준 값이다. 핸들은 첫 표본, 마지막 표본과 최댓값을 표시한다.
 
 메모리 측정은 Windows 미디어 서비스 연결이 가능한 사용자 세션에서 실행한다. 샌드박스에서 연결이 차단되면 실제 환경과 직접 비교할 수 없다. [측정 결과](VALIDATION.md)
 

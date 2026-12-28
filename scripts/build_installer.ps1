@@ -51,7 +51,7 @@ New-Item -ItemType Directory -Path $artifactsDir -Force | Out-Null
 $safeVersion = $Version -replace "[^A-Za-z0-9._-]", "-"
 $issPath = Join-Path $root "packaging\installer.iss"
 
-& $isccPath "/DAppVersion=$safeVersion" $issPath
+& $isccPath "/DAppVersion=$safeVersion" "/DNativeVersion=$($nativeVersion.Substring(1))" $issPath
 if ($LASTEXITCODE -ne 0) { throw "Installer compiler failed." }
 
 $installerPath = Join-Path $artifactsDir "MusicOverlaySetup-$safeVersion-win-x64.exe"
