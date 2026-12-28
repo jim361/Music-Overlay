@@ -63,10 +63,14 @@ const EXPIRE: Duration = Duration::from_secs(7);
 const IO_TIMEOUT: Duration = Duration::from_millis(1500);
 const TITLE_POLL: Duration = Duration::from_millis(100);
 const TITLE_REFRESH: Duration = Duration::from_secs(15);
+const COVER_RECHECK: Duration = Duration::from_secs(30);
 const SCAN: u8 = 1;
 const MEDIA: u8 = 2;
 const CLOCK: u8 = 4;
 const MANUAL: u8 = 8;
+// SCAN may come from any session. Only the selected content or an explicit
+// refresh supersedes a read. Generation changes and shutdown always interrupt.
+const REPLACE_READ: u8 = MEDIA | MANUAL;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
@@ -131,6 +135,50 @@ fn inactive(status: Status) -> bool {
     matches!(status, Status::Closed | Status::Stopped)
 }
 
+// A flood of playback notifications must not postpone polling for providers
+// that do not send MediaPropertiesChanged, including the first scan after idle.
+fn next_scan(previous: Instant, now: Instant, periodic: bool, idle: bool) -> Instant {
+    let next = now + if idle { IDLE_RESCAN } else { RESCAN };
+    if periodic || idle {
+        next
+    } else {
+        previous.min(next)
+    }
+}
+
+// Keep the original timeline measurement for both the text and cover. Account
+// for I/O, decoding and the UI queue exactly once, when the UI takes the sample.
+#[derive(Clone)]
+struct Sample {
+    snapshot: Snapshot,
+    measured_at: Instant,
+}
+
+impl Default for Sample {
+    fn default() -> Self {
+        Self {
+            snapshot: Snapshot::default(),
+            measured_at: Instant::now(),
+        }
+    }
+}
+
+impl Sample {
+    fn into_snapshot(self, now: Instant) -> Snapshot {
+        let mut snapshot = self.snapshot;
+        if snapshot.playing {
+            let elapsed = now
+                .saturating_duration_since(self.measured_at)
+                .as_secs_f64();
+            snapshot.position += elapsed * snapshot.rate;
+            if snapshot.duration > 0.0 {
+                snapshot.position = snapshot.position.min(snapshot.duration);
+            }
+        }
+        snapshot
+    }
+}
+
 #[derive(Clone)]
 struct Request {
     source: Source,
@@ -140,13 +188,19 @@ struct Request {
     events: u8,
 }
 
+impl Request {
+    fn needs_scan(&self, periodic: bool) -> bool {
+        periodic || self.events & (SCAN | MANUAL) != 0
+    }
+}
+
 // Keep one pending snapshot and one session list. The lock never covers
 // WinRT calls, waits for I/O or thumbnail copies.
 struct State {
     notify_window: isize,
     request: Request,
     stopped: bool,
-    latest: Option<Snapshot>,
+    latest: Option<Sample>,
     last_live: Option<Instant>,
     sessions: Arc<[SessionInfo]>,
     sessions_at: Option<Instant>,
@@ -156,7 +210,7 @@ impl State {
     fn selection_changed(&mut self, clear: bool) {
         self.request.generation = self.request.generation.wrapping_add(1);
         self.request.events |= MANUAL;
-        self.latest = clear.then(Snapshot::default);
+        self.latest = clear.then(Sample::default);
         if clear {
             self.last_live = None;
         }
@@ -242,11 +296,11 @@ impl Shared {
         active(&mut state)
     }
 
-    fn publish(&self, request: &Request, snapshot: Snapshot) {
+    fn publish(&self, request: &Request, sample: Sample) {
         let mut state = self.lock();
         if !state.stopped && request.generation == state.request.generation {
-            state.last_live = snapshot.has_media().then(Instant::now);
-            if state.latest.replace(snapshot).is_none() && state.notify_window != 0 {
+            state.last_live = sample.snapshot.has_media().then(Instant::now);
+            if state.latest.replace(sample).is_none() && state.notify_window != 0 {
                 // Wake the message loop once per pending batch. No pointers or
                 // content cross the queue. A periodic timer covers failed posts.
                 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
@@ -294,7 +348,7 @@ impl MediaWorker {
             .spawn(move || run(worker))
             .is_err()
         {
-            shared.lock().latest = Some(Snapshot::default());
+            shared.lock().latest = Some(Sample::default());
         }
         Self { shared }
     }
@@ -377,10 +431,13 @@ impl MediaWorker {
     pub fn try_recv(&self) -> Option<Snapshot> {
         let mut state = self.shared.state.try_lock().ok()?;
         if state.last_live.is_some_and(|time| time.elapsed() >= EXPIRE) {
-            state.latest = Some(Snapshot::default());
+            state.latest = Some(Sample::default());
             state.last_live = None;
         }
-        state.latest.take()
+        state
+            .latest
+            .take()
+            .map(|sample| sample.into_snapshot(Instant::now()))
     }
 }
 
@@ -445,10 +502,10 @@ fn run(shared: Arc<Shared>) {
         if let Some(next) = monitor.as_mut().and_then(|m| m.update(&shared, &request)) {
             deadline = next;
             // Coalesce bursts from browsers without delaying shutdown.
-            shared.pause(&request, Duration::from_millis(35), 0);
+            shared.pause(&request, Duration::from_millis(35), MANUAL);
         } else {
             if shared.publish_sessions(&request, Arc::default(), true) {
-                shared.publish(&request, Snapshot::default());
+                shared.publish(&request, Sample::default());
                 monitor = None;
                 shared.pause(&request, TICK, MANUAL);
             }
@@ -553,39 +610,59 @@ fn reconcile_sessions<T, S>(
 struct Candidate<'a> {
     id: u64,
     app: &'a str,
-    status: Status,
+    status: Option<Status>,
     current: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Selection {
+    index: Option<usize>,
+    pin: Option<u64>,
+}
+
+impl Selection {
+    fn waiting_for_pin(&self) -> bool {
+        self.pin.is_some() && self.index.is_none()
+    }
 }
 
 fn choose_session<'a>(
     request: &Request,
     sticky: Option<u64>,
     candidates: impl IntoIterator<Item = Option<Candidate<'a>>>,
-) -> Option<usize> {
-    candidates
-        .into_iter()
-        .enumerate()
-        .filter_map(|(index, candidate)| {
-            let Candidate {
-                id,
-                app,
-                status,
-                current,
-            } = candidate?;
-            if inactive(status) {
-                return None;
-            }
-            let pinned = request.pin == Some(id);
-            let rank = request.source.rank(app, status, current, &request.policy);
-            let sticky = request.source == Source::Auto
-                && request.policy.sticky
-                && sticky == Some(id)
-                && rank.is_some();
-            let rank = if pinned { (false, 0, false) } else { rank? };
-            Some(((pinned, sticky, rank, std::cmp::Reverse(index)), index))
-        })
-        .max_by_key(|(rank, _)| *rank)
-        .map(|(_, index)| index)
+) -> Selection {
+    let mut best = None;
+    for (index, candidate) in candidates.into_iter().enumerate() {
+        let Some(Candidate {
+            id,
+            app,
+            status,
+            current,
+        }) = candidate
+        else {
+            continue;
+        };
+        // An unreadable status is not evidence that the pinned tab closed.
+        if request.pin == Some(id) && !status.is_some_and(inactive) {
+            return Selection {
+                index: status.map(|_| index),
+                pin: Some(id),
+            };
+        }
+        let Some(rank) = status.and_then(|s| request.source.rank(app, s, current, &request.policy))
+        else {
+            continue;
+        };
+        let keep = request.source == Source::Auto && request.policy.sticky && sticky == Some(id);
+        let key = (keep, rank);
+        if best.is_none_or(|(old, _)| key > old) {
+            best = Some((key, index));
+        }
+    }
+    Selection {
+        index: best.map(|(_, index)| index),
+        pin: None,
+    }
 }
 
 // A separate, non-waiting read for an unselected duplicate. The closure keeps
@@ -657,7 +734,7 @@ impl Monitor {
         })
     }
 
-    fn scan(&mut self, shared: &Arc<Shared>, request: &Request) -> Option<()> {
+    fn scan(&mut self, shared: &Arc<Shared>, request: &Request) -> Option<Selection> {
         // Failed registrations fall back to polling and retry on later scans.
         if self.current.is_none() {
             self.current = self
@@ -700,21 +777,21 @@ impl Monitor {
             .iter_mut()
             .map(|(_, entry)| entry.scan(shared))
             .collect();
-        let choice = choose_session(
+        let selection = choose_session(
             request,
             self.sticky,
             self.tracked.iter().map(|(key, entry)| {
                 Some(Candidate {
                     id: entry.id,
                     app: &entry.app.as_ref()?.1,
-                    status: entry.status?,
+                    status: entry.status,
                     current: current
                         .as_ref()
                         .is_some_and(|id| id.as_raw() as usize == *key),
                 })
             }),
-        )
-        .map(|index| {
+        );
+        let choice = selection.index.map(|index| {
             let entry = &self.tracked[index].1;
             Choice {
                 id: entry.id,
@@ -724,22 +801,18 @@ impl Monitor {
                 rate: playback[index]
                     .as_ref()
                     .and_then(|info| info.PlaybackRate().and_then(|v| v.Value()).ok())
+                    .filter(|rate| rate.is_finite() && *rate > 0.0)
                     .unwrap_or(1.0),
             }
         });
-        let pin = request.pin.filter(|&id| {
-            self.tracked
-                .iter()
-                .any(|(_, entry)| entry.id == id && entry.listed())
-        });
         let selected_id = choice.as_ref().map(|choice| choice.id);
         self.update_duplicates();
-        if !self.publish_sessions(shared, request, selected_id, pin != request.pin) {
-            return Some(());
+        if !self.publish_sessions(shared, request, selected_id, selection.pin != request.pin) {
+            return Some(selection);
         }
 
         self.sticky = choice.as_ref().and_then(|choice| {
-            (pin.is_none()
+            (selection.pin.is_none()
                 && request.source == Source::Auto
                 && (choice.playing || self.sticky == selected_id))
                 .then_some(choice.id)
@@ -750,8 +823,12 @@ impl Monitor {
         }
         if let Some(selected) = &mut self.selected {
             selected.subscribe(shared);
+        } else if !selection.waiting_for_pin() {
+            // Only a completed scan can confirm absence. Late MEDIA/CLOCK
+            // callbacks after dropping the previous subscription cannot.
+            shared.publish(request, Sample::default());
         }
-        Some(())
+        Some(selection)
     }
 
     fn update_duplicates(&mut self) {
@@ -843,19 +920,20 @@ impl Monitor {
     }
 
     fn update(&mut self, shared: &Arc<Shared>, request: &Request) -> Option<Instant> {
-        let scan = Instant::now() >= self.scan_at || request.events & (SCAN | MANUAL) != 0;
+        let periodic = Instant::now() >= self.scan_at;
+        let scan = request.needs_scan(periodic);
+        let previous = self.selected.as_ref().map(|s| s.choice.id);
         if scan {
-            self.scan(shared, request)?;
-            self.scan_at = Instant::now()
-                + if self.selected.is_none()
-                    && self.sessions.is_some()
-                    && self.current.is_some()
-                    && self.tracked.is_empty()
-                {
-                    IDLE_RESCAN
-                } else {
-                    RESCAN
-                };
+            let selection = self.scan(shared, request)?;
+            if selection.waiting_for_pin() {
+                // Do not renew the last good sample. It can still expire, and
+                // a pin change has already cleared the other session's data.
+                self.tick_at = None;
+                self.scan_at = Instant::now() + TICK;
+                return Some(self.scan_at);
+            }
+            let idle = self.sessions.is_some() && self.current.is_some() && self.tracked.is_empty();
+            self.scan_at = next_scan(self.scan_at, Instant::now(), periodic, idle);
         }
         if !shared.pause(request, Duration::ZERO, 0) {
             return Some(Instant::now());
@@ -863,17 +941,22 @@ impl Monitor {
         let selected_id = self.selected.as_ref().map(|s| s.choice.id);
         if let Some(selected) = &mut self.selected {
             let now = Instant::now();
-            if scan
-                || request.events & (MEDIA | CLOCK) != 0
+            let retry = selected.retry.due(request.events, now);
+            let plan = ReadPlan::new(request.events, periodic || previous != selected_id, retry);
+            // A rescan of unrelated players need not wake the UI or reset
+            // the selected session's one-second timeline deadline.
+            if plan != ReadPlan::Timeline
+                || request.events & CLOCK != 0
                 || self.tick_at.is_some_and(|time| now >= time)
-                || selected.retry.at.is_some_and(|time| now >= time)
+                || selected.choice.playing != selected.sample.snapshot.playing
+                || selected.choice.rate != selected.sample.snapshot.rate
             {
-                let art = match selected.update(shared, request, scan) {
+                let art = match selected.update(shared, request, plan) {
                     Some(art) => art,
-                    None if shared.pause(request, Duration::ZERO, SCAN | MEDIA) => {
-                        selected.snapshot = Snapshot::default();
+                    None if shared.pause(request, Duration::ZERO, REPLACE_READ) => {
+                        selected.sample = Sample::default();
                         selected.retry = ArtRetry::default();
-                        shared.publish(request, Snapshot::default());
+                        shared.publish(request, Sample::default());
                         None
                     }
                     None => return Some(Instant::now()),
@@ -882,9 +965,9 @@ impl Monitor {
                     .tracked
                     .iter_mut()
                     .find(|(_, e)| Some(e.id) == selected_id)
-                    && entry.title != selected.snapshot.title
+                    && entry.title != selected.sample.snapshot.title
                 {
-                    entry.title.clone_from(&selected.snapshot.title);
+                    entry.title.clone_from(&selected.sample.snapshot.title);
                     self.publish_sessions(shared, request, selected_id, false);
                 }
                 if let Some(props) = art {
@@ -901,9 +984,6 @@ impl Monitor {
             }
         } else {
             self.tick_at = None;
-            if scan {
-                shared.publish(request, Snapshot::default());
-            }
         }
         let title_at = if shared.pause(request, Duration::ZERO, SCAN | MEDIA | MANUAL) {
             self.update_titles(shared, request, selected_id)
@@ -920,11 +1000,39 @@ impl Monitor {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadPlan {
+    Timeline,
+    Metadata,
+    Cover,
+}
+
+impl ReadPlan {
+    fn new(events: u8, poll: bool, retry: bool) -> Self {
+        if events & (MEDIA | MANUAL) != 0 || retry {
+            Self::Cover
+        } else if poll {
+            Self::Metadata
+        } else {
+            Self::Timeline
+        }
+    }
+
+    fn prepare_cover(self, previous: &Snapshot, next: &mut Snapshot, retry: &mut ArtRetry) -> bool {
+        if !same_track(previous, next) {
+            next.art = None;
+            *retry = ArtRetry::default();
+            return true;
+        }
+        self == Self::Cover
+    }
+}
+
 struct Selected {
     choice: Choice,
     media: Option<i64>,
     clock: Option<i64>,
-    snapshot: Snapshot,
+    sample: Sample,
     retry: ArtRetry,
 }
 
@@ -945,7 +1053,7 @@ impl Selected {
             media: None,
             clock: None,
             choice,
-            snapshot: Snapshot::default(),
+            sample: Sample::default(),
             retry: ArtRetry::default(),
         }
     }
@@ -966,53 +1074,46 @@ impl Selected {
         &mut self,
         shared: &Shared,
         request: &Request,
-        scan: bool,
+        plan: ReadPlan,
     ) -> Option<Option<MediaProperties>> {
         let choice = &self.choice;
-        let mut next = self.snapshot.clone();
+        let mut next = self.sample.snapshot.clone();
         let (position, duration) = timeline(choice);
+        let measured_at = Instant::now();
         next.position = position;
         next.duration = duration;
         next.playing = choice.playing;
-        next.rate = if choice.rate.is_finite() && choice.rate > 0.0 {
-            choice.rate
-        } else {
-            1.0
-        };
-        let media_changed = request.events & MEDIA != 0;
-        let retry = self.retry.at.is_some_and(|time| Instant::now() >= time);
+        next.rate = choice.rate;
         let mut art = None;
-        if scan || media_changed || retry || duration_changed(self.snapshot.duration, duration) {
+        if plan != ReadPlan::Timeline {
             let props = complete!(
                 shared,
                 request,
                 choice.session.TryGetMediaPropertiesAsync(),
-                SCAN | MEDIA
+                REPLACE_READ
             );
             next.source = choice.app.clone();
             next.title = props.Title().unwrap_or_default().to_string_lossy();
             next.artist = props.Artist().unwrap_or_default().to_string_lossy();
             next.album = props.AlbumTitle().unwrap_or_default().to_string_lossy();
             if !next.has_media() {
-                self.snapshot = Snapshot::default();
+                self.sample = Sample::default();
                 self.retry = ArtRetry::default();
-                shared.publish(request, Snapshot::default());
+                shared.publish(request, Sample::default());
                 return Some(None);
             }
-            let changed = !same_track(&next, &self.snapshot);
-            if changed {
-                next.art = None;
-                self.retry = ArtRetry::default();
-            }
-            if changed || media_changed || retry || request.events & MANUAL != 0 {
+            if plan.prepare_cover(&self.sample.snapshot, &mut next, &mut self.retry) {
                 art = Some(props);
             }
         }
         if !next.has_media() {
             next = Snapshot::default();
         }
-        shared.publish(request, next.clone());
-        self.snapshot = next;
+        self.sample = Sample {
+            snapshot: next,
+            measured_at,
+        };
+        shared.publish(request, self.sample.clone());
         Some(art)
     }
 
@@ -1021,37 +1122,40 @@ impl Selected {
             .Thumbnail()
             .ok()
             .and_then(|reference| thumbnail(shared, request, &reference));
-        if shared.pause(request, Duration::ZERO, SCAN | MEDIA) {
-            self.retry
-                .accept(&mut self.snapshot.art, art.as_deref(), Instant::now());
-            shared.publish(request, self.snapshot.clone());
-        } else if self.retry.at.is_none() {
-            // The next scan may still select this track. Give its cover
-            // another chance without counting the interrupted read as a failure.
-            self.retry.at = Some(Instant::now());
+        if shared.pause(request, Duration::ZERO, REPLACE_READ) {
+            self.retry.accept(
+                &mut self.sample.snapshot.art,
+                art.as_deref(),
+                Instant::now(),
+            );
+            shared.publish(request, self.sample.clone());
         }
     }
 }
 
 fn same_track(a: &Snapshot, b: &Snapshot) -> bool {
-    a.source == b.source
-        && a.title == b.title
-        && a.artist == b.artist
-        && a.album == b.album
-        && !duration_changed(a.duration, b.duration)
-}
-
-fn duration_changed(a: f64, b: f64) -> bool {
-    a > 0.0 && b > 0.0 && (a - b).abs() >= 0.1
+    // Live streams can extend their timeline on every tick. An explicit MEDIA
+    // event still refreshes the cover even when all of the text is unchanged.
+    a.source == b.source && a.title == b.title && a.artist == b.artist && a.album == b.album
 }
 
 #[derive(Default)]
 struct ArtRetry {
     attempt: usize,
     at: Option<Instant>,
+    recheck_at: Option<Instant>,
 }
 
 impl ArtRetry {
+    fn due(&self, events: u8, now: Instant) -> bool {
+        // A provider may signal only playback changes when replacing a cover
+        // without changing the title. Never wake up or read on CLOCK for this.
+        match self.at {
+            Some(deadline) => now >= deadline,
+            None => events & SCAN != 0 && self.recheck_at.is_some_and(|time| now >= time),
+        }
+    }
+
     fn accept(&mut self, current: &mut Option<Artwork>, bytes: Option<&[u8]>, now: Instant) {
         // A successful stream read may contain a truncated image. Only a
         // usable image completes a retry or replaces the same track's cover.
@@ -1064,7 +1168,9 @@ impl ArtRetry {
 
     fn record(&mut self, now: Instant, success: bool) {
         if success {
-            *self = Self::default();
+            self.attempt = 0;
+            self.at = None;
+            self.recheck_at = Some(now + COVER_RECHECK);
             return;
         }
         const DELAYS_MS: [u64; 5] = [350, 1000, 3000, 10000, 30000];
@@ -1082,8 +1188,7 @@ fn thumbnail(
     request: &Request,
     reference: &IRandomAccessStreamReference,
 ) -> Option<Vec<u8>> {
-    // Prioritize a new track or a session change over an in-flight image.
-    let stream = complete!(shared, request, reference.OpenReadAsync(), SCAN | MEDIA);
+    let stream = complete!(shared, request, reference.OpenReadAsync(), REPLACE_READ);
     let result = (|| {
         let size = art_size(stream.Size().ok()?)?;
         // The Python provider read the stream directly. Some providers only
@@ -1092,7 +1197,7 @@ fn thumbnail(
             .or_else(|_| DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?))
             .ok()?;
         let bytes = (|| {
-            if complete!(shared, request, reader.LoadAsync(size), SCAN | MEDIA) != size {
+            if complete!(shared, request, reader.LoadAsync(size), REPLACE_READ) != size {
                 return None;
             }
             let mut data = vec![0; size as usize];

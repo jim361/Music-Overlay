@@ -10,6 +10,13 @@ fn fake_track(title: &str) -> Snapshot {
     }
 }
 
+fn fake_sample(title: &str) -> Sample {
+    Sample {
+        snapshot: fake_track(title),
+        measured_at: Instant::now(),
+    }
+}
+
 #[test]
 fn fixed_source_prefers_playing_tab_even_when_paused_is_current() {
     let chrome = Source::parse("Chrome");
@@ -85,7 +92,7 @@ fn candidate(id: u64, app: &str, status: Status, current: bool) -> Option<Candid
     Some(Candidate {
         id,
         app,
-        status,
+        status: Some(status),
         current,
     })
 }
@@ -111,11 +118,11 @@ fn ordered_auto_priority_supports_exact_ids_and_skips_unreadable_entries() {
         ]
     };
     assert_eq!(
-        choose_session(&request, None, options(Status::Playing)),
+        choose_session(&request, None, options(Status::Playing)).index,
         Some(5)
     );
     assert_eq!(
-        choose_session(&request, None, options(Status::Paused)),
+        choose_session(&request, None, options(Status::Paused)).index,
         Some(4)
     );
 }
@@ -131,22 +138,25 @@ fn sticky_holds_a_paused_session_until_it_is_ineligible() {
         ]
     };
     assert_eq!(
-        choose_session(&request, Some(2), options(Status::Paused)),
+        choose_session(&request, Some(2), options(Status::Paused)).index,
         Some(0)
     );
     Arc::make_mut(&mut request.policy).sticky = true;
     assert_eq!(
-        choose_session(&request, Some(2), options(Status::Paused)),
+        choose_session(&request, Some(2), options(Status::Paused)).index,
         Some(1)
     );
     for status in [Status::Stopped, Status::Closed] {
-        assert_eq!(choose_session(&request, Some(2), options(status)), Some(0));
+        assert_eq!(
+            choose_session(&request, Some(2), options(status)).index,
+            Some(0)
+        );
     }
     Arc::make_mut(&mut request.policy)
         .excluded
         .push("chrome".into());
     assert_eq!(
-        choose_session(&request, Some(2), options(Status::Paused)),
+        choose_session(&request, Some(2), options(Status::Paused)).index,
         Some(0)
     );
 }
@@ -167,23 +177,108 @@ fn pin_targets_one_tab_and_overrides_source_and_exclusion_until_it_closes() {
         ]
     };
     assert_eq!(
-        choose_session(&request, None, options(Status::Paused)),
+        choose_session(&request, None, options(Status::Paused)).index,
         Some(2)
     );
     assert_eq!(
-        choose_session(&request, None, options(Status::Closed)),
+        choose_session(&request, None, options(Status::Closed)).index,
         Some(0)
     );
     request.source = Source::Auto;
     assert_eq!(
-        choose_session(&request, None, options(Status::Paused)),
+        choose_session(&request, None, options(Status::Paused)).index,
         Some(2)
     );
     request.pin = Some(42);
     assert_eq!(
-        choose_session(&request, None, options(Status::Paused)),
+        choose_session(&request, None, options(Status::Paused)).index,
         Some(0)
     );
+}
+
+#[test]
+fn unreadable_pin_blocks_fallback_until_recovery_stop_or_removal() {
+    let shared = Shared::new(Source::Auto);
+    let mut request = shared.next(Instant::now()).unwrap();
+    request.pin = Some(2);
+    let options = |status| {
+        [
+            candidate(1, "spotify", Status::Playing, true),
+            Some(Candidate {
+                id: 2,
+                app: "chrome",
+                status,
+                current: false,
+            }),
+        ]
+    };
+    let waiting = choose_session(&request, Some(1), options(None));
+    assert!(waiting.waiting_for_pin());
+    assert_eq!(waiting.pin, Some(2));
+    assert_eq!(waiting.index, None);
+    let recovered = choose_session(&request, None, options(Some(Status::Paused)));
+    assert_eq!(
+        recovered,
+        Selection {
+            index: Some(1),
+            pin: Some(2)
+        }
+    );
+
+    let automatic = Selection {
+        index: Some(0),
+        pin: None,
+    };
+    for status in [Status::Closed, Status::Stopped] {
+        assert_eq!(
+            choose_session(&request, None, options(Some(status))),
+            automatic
+        );
+    }
+    let remaining = [candidate(1, "spotify", Status::Playing, true)];
+    assert_eq!(choose_session(&request, None, remaining), automatic);
+    request.pin = None;
+    assert_eq!(choose_session(&request, None, options(None)), automatic);
+}
+
+#[test]
+fn late_media_and_clock_while_waiting_for_pin_leave_the_last_sample_to_expire() {
+    let shared = Arc::new(Shared::new(Source::Auto));
+    let worker = MediaWorker {
+        shared: shared.clone(),
+    };
+    let initial = shared.next(Instant::now()).unwrap();
+    shared.publish_sessions(&initial, vec![menu_session(2)].into(), false);
+    worker.pin(Some(2));
+    let request = shared.next(Instant::now()).unwrap();
+    shared.publish(&request, fake_sample("Pinned"));
+    let last = shared.lock().last_live;
+    let waiting = choose_session(
+        &request,
+        None,
+        [Some(Candidate {
+            id: 2,
+            app: "chrome",
+            status: None,
+            current: true,
+        })],
+    );
+    assert!(waiting.waiting_for_pin());
+    let mut entry = menu_session(2);
+    entry.selected = false;
+    shared.publish_sessions(&request, vec![entry].into(), waiting.pin != request.pin);
+    for event in [MEDIA, CLOCK, MEDIA | CLOCK] {
+        shared.signal(event);
+        let late = shared.next(Instant::now()).unwrap();
+        assert!(!late.needs_scan(false));
+        assert!(late.needs_scan(true));
+        assert_eq!(late.pin, Some(2));
+    }
+    assert_eq!(worker.try_recv(), Some(fake_track("Pinned")));
+    assert_eq!(shared.lock().last_live, last);
+    shared.lock().last_live = Some(Instant::now() - EXPIRE);
+    assert_eq!(worker.try_recv(), Some(Snapshot::default()));
+    assert!(worker.sessions()[0].pinned);
 }
 
 #[test]
@@ -210,7 +305,35 @@ fn timeline_advances_only_when_playing_and_clamps_to_duration() {
 }
 
 #[test]
-fn cover_identity_ignores_progress_but_detects_another_track() {
+fn late_cover_and_text_use_one_clock_even_when_both_wait_in_the_queue() {
+    let mut sample = fake_sample("A");
+    let start = sample.measured_at;
+    sample.snapshot.position = 10.6;
+    sample.snapshot.rate = 1.5;
+    sample.snapshot.playing = true;
+    let text = sample
+        .clone()
+        .into_snapshot(start + Duration::from_millis(200));
+    sample.snapshot.art = Some(Arc::new(image::RgbaImage::new(2, 2)));
+    let cover = sample
+        .clone()
+        .into_snapshot(start + Duration::from_millis(1500));
+    assert!((text.position - 10.9).abs() < 1e-9);
+    assert!((cover.position - 12.85).abs() < 1e-9);
+    assert!((cover.position - text.position - 1.3 * 1.5).abs() < 1e-9);
+    assert!(cover.art.is_some());
+
+    let later = start + Duration::from_secs(2);
+    sample.snapshot.duration = 11.0;
+    assert_eq!(sample.clone().into_snapshot(later).position, 11.0);
+    sample.snapshot.duration = 0.0;
+    assert_eq!(sample.clone().into_snapshot(later).position, 13.6);
+    sample.snapshot.playing = false;
+    assert_eq!(sample.into_snapshot(later).position, 10.6);
+}
+
+#[test]
+fn cover_identity_ignores_timeline_but_detects_another_track() {
     let mut first = fake_track("A");
     first.art = Some(Arc::new(image::RgbaImage::new(2, 2)));
     let mut next = first.clone();
@@ -224,8 +347,41 @@ fn cover_identity_ignores_progress_but_detects_another_track() {
     next.duration = 0.0;
     assert!(same_track(&first, &next));
     next.duration = 200.0;
-    assert!(!same_track(&first, &next));
+    assert!(same_track(&first, &next));
     assert!(!same_track(&first, &fake_track("B")));
+}
+
+#[test]
+fn growing_stream_keeps_its_cover_and_backoff_but_a_new_track_clears_both() {
+    let mut track = fake_track("Live");
+    let image = Arc::new(image::RgbaImage::new(2, 2));
+    track.art = Some(image.clone());
+    let now = Instant::now();
+    let mut retry = ArtRetry::default();
+    retry.record(now, false);
+    let retry_at = retry.at;
+    for second in 1..=60 {
+        let mut next = track.clone();
+        next.duration += 1.0;
+        next.position += 1.0;
+        let plan = ReadPlan::new(CLOCK, second % 3 == 0, false);
+        if second % 3 == 0 {
+            assert_eq!(plan, ReadPlan::Metadata);
+            assert!(!plan.prepare_cover(&track, &mut next, &mut retry));
+        } else {
+            assert_eq!(plan, ReadPlan::Timeline);
+        }
+        assert!(Arc::ptr_eq(next.art.as_ref().unwrap(), &image));
+        assert_eq!(retry.at, retry_at);
+        track = next;
+    }
+    let mut changed = track.clone();
+    changed.title = "Next".into();
+    assert!(ReadPlan::Metadata.prepare_cover(&track, &mut changed, &mut retry));
+    assert!(changed.art.is_none());
+    assert_eq!((retry.at, retry.attempt), (None, 0));
+    assert_eq!(ReadPlan::new(0, false, true), ReadPlan::Cover);
+    assert_eq!(ReadPlan::new(MANUAL, false, false), ReadPlan::Cover);
 }
 
 #[test]
@@ -295,9 +451,104 @@ fn reads_only_encoded_bytes_from_a_synthetic_winrt_stream() {
         .unwrap();
     let shared = Shared::new(Source::Auto);
     let request = shared.next(Instant::now()).unwrap();
+    // Both OpenReadAsync and LoadAsync must finish with a rescan pending.
+    shared.signal(SCAN);
     let bytes = thumbnail(&shared, &request, &reference).unwrap();
     assert_eq!(&*bytes, &data);
+    assert_eq!(shared.next(Instant::now()).unwrap().events, SCAN);
     stream.Close().unwrap();
+}
+
+#[test]
+fn scan_storm_keeps_periodic_metadata_and_picks_up_a_silent_track_change() {
+    let start = Instant::now();
+    let mut deadline = start + IDLE_RESCAN;
+    let mut track = fake_track("A");
+    track.art = Some(Arc::new(image::RgbaImage::new(2, 2)));
+    let mut retry = ArtRetry::default();
+    retry.record(start, true);
+    let mut polls = Vec::new();
+    let mut replacements = 0;
+    for tick in 0..=100 {
+        let now = start + Duration::from_millis(tick * 100);
+        let periodic = now >= deadline;
+        deadline = next_scan(deadline, now, periodic, false);
+        let plan = ReadPlan::new(SCAN, periodic, retry.due(SCAN, now));
+        if plan == ReadPlan::Timeline {
+            continue;
+        }
+        polls.push(tick);
+        let mut next = track.clone();
+        if tick >= 35 {
+            next.title = "B".into();
+        }
+        if plan.prepare_cover(&track, &mut next, &mut retry) {
+            assert!(next.art.is_none());
+            next.art = Some(Arc::new(image::RgbaImage::new(3, 3)));
+            retry.record(now, true);
+            replacements += 1;
+        }
+        track = next;
+    }
+    assert_eq!(polls, [30, 60, 90]);
+    assert_eq!(replacements, 1);
+    assert_eq!(track.title, "B");
+    assert_eq!(track.art.unwrap().width(), 3);
+}
+
+#[test]
+fn scan_storm_cannot_cancel_same_title_cover_or_starve_publication() {
+    let shared = Arc::new(Shared::new(Source::Auto));
+    let worker = MediaWorker {
+        shared: shared.clone(),
+    };
+    let initial = shared.next(Instant::now()).unwrap();
+    let mut sample = fake_sample("Same");
+    sample.snapshot.art = Some(Arc::new(image::RgbaImage::new(2, 2)));
+    shared.publish(&initial, sample.clone());
+    let old = worker.try_recv().unwrap();
+    shared.lock().last_live = Some(Instant::now() - EXPIRE);
+    shared.signal(MEDIA);
+    shared.signal(SCAN);
+    let request = shared.next(Instant::now()).unwrap();
+    let plan = ReadPlan::new(request.events, false, false);
+    let mut retry = ArtRetry::default();
+    for _ in 0..100 {
+        shared.signal(SCAN);
+        assert!(shared.pause(&request, Duration::ZERO, REPLACE_READ));
+    }
+    assert!(plan.prepare_cover(&old, &mut sample.snapshot, &mut retry));
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([10, 20, 30, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    retry.accept(
+        &mut sample.snapshot.art,
+        Some(bytes.get_ref()),
+        Instant::now(),
+    );
+    shared.publish(&request, sample);
+    let new = worker.try_recv().unwrap();
+    assert_eq!(old.title, new.title);
+    assert_ne!(old.art, new.art);
+    assert_eq!(shared.next(Instant::now()).unwrap().events, SCAN);
+}
+
+#[test]
+fn scan_only_cover_recheck_is_bounded_and_does_not_override_retry_or_clock() {
+    let start = Instant::now();
+    let mut retry = ArtRetry::default();
+    retry.record(start, true);
+    let due = start + COVER_RECHECK;
+    assert!(!retry.due(SCAN, due - Duration::from_millis(1)));
+    assert!(!retry.due(CLOCK, due));
+    assert!(!retry.due(0, due));
+    assert!(retry.due(SCAN, due));
+    retry.record(due, false);
+    assert!(!retry.due(SCAN, due));
+    assert!(retry.due(0, retry.at.unwrap()));
+    retry.record(due + TICK, true);
+    assert!(!retry.due(SCAN, due + TICK));
 }
 
 #[test]
@@ -314,8 +565,8 @@ fn coalesces_events_and_only_delivers_the_latest_result_once() {
     let request = shared.next(Instant::now()).unwrap();
     assert_eq!(request.events, CLOCK | MANUAL | MEDIA);
     assert_eq!(shared.next(Instant::now()).unwrap().events, 0);
-    shared.publish(&request, fake_track("A"));
-    shared.publish(&request, fake_track("B"));
+    shared.publish(&request, fake_sample("A"));
+    shared.publish(&request, fake_sample("B"));
     assert_eq!(worker.try_recv(), Some(fake_track("B")));
     assert_eq!(worker.try_recv(), None);
     let _guard = shared.lock();
@@ -327,11 +578,33 @@ fn new_track_interrupts_a_cover_read_but_clock_events_do_not() {
     let shared = Shared::new(Source::Auto);
     let request = shared.next(Instant::now()).unwrap();
     shared.signal(CLOCK);
-    assert!(shared.pause(&request, Duration::ZERO, SCAN | MEDIA));
+    assert!(shared.pause(&request, Duration::ZERO, REPLACE_READ));
     shared.signal(MEDIA);
-    assert!(!shared.pause(&request, Duration::ZERO, SCAN | MEDIA));
+    assert!(!shared.pause(&request, Duration::ZERO, REPLACE_READ));
     assert!(shared.pause(&request, Duration::ZERO, 0));
     assert_eq!(shared.next(Instant::now()).unwrap().events, CLOCK | MEDIA);
+}
+
+#[test]
+fn scan_does_not_delay_manual_refresh_source_switch_or_shutdown() {
+    let shared = Arc::new(Shared::new(Source::Auto));
+    let worker = MediaWorker {
+        shared: shared.clone(),
+    };
+    let request = shared.next(Instant::now()).unwrap();
+    shared.signal(SCAN);
+    worker.refresh();
+    assert!(!shared.pause(&request, Duration::ZERO, REPLACE_READ));
+    let refresh = shared.next(Instant::now()).unwrap();
+    assert_eq!(refresh.events, SCAN | MANUAL);
+    shared.signal(SCAN);
+    worker.set_source("chrome");
+    assert!(!shared.pause(&refresh, Duration::ZERO, 0));
+    let switched = shared.next(Instant::now()).unwrap();
+    shared.signal(SCAN);
+    drop(worker);
+    assert!(!shared.pause(&switched, Duration::ZERO, 0));
+    assert!(shared.next(Instant::now()).is_none());
 }
 
 #[test]
@@ -341,15 +614,15 @@ fn switch_rejects_late_results_and_empty_sessions_clear_the_display() {
         shared: shared.clone(),
     };
     let old = shared.next(Instant::now()).unwrap();
-    shared.publish(&old, fake_track("A"));
+    shared.publish(&old, fake_sample("A"));
     worker.set_source("chrome");
     assert!(!shared.pause(&old, Duration::ZERO, 0));
     let new = shared.next(Instant::now()).unwrap();
     assert_eq!(worker.try_recv(), Some(Snapshot::default()));
-    shared.publish(&new, fake_track("B"));
-    shared.publish(&old, fake_track("A"));
+    shared.publish(&new, fake_sample("B"));
+    shared.publish(&old, fake_sample("A"));
     assert_eq!(worker.try_recv(), Some(fake_track("B")));
-    shared.publish(&new, Snapshot::default());
+    shared.publish(&new, Sample::default());
     assert_eq!(worker.try_recv(), Some(Snapshot::default()));
     drop(worker);
     assert!(shared.next(Instant::now()).is_none());
@@ -463,7 +736,7 @@ fn stalled_backend_expires_even_after_the_last_result_was_consumed() {
         shared: shared.clone(),
     };
     let request = shared.next(Instant::now()).unwrap();
-    shared.publish(&request, fake_track("A"));
+    shared.publish(&request, fake_sample("A"));
     assert!(worker.try_recv().is_some());
     shared.lock().last_live = Some(Instant::now() - EXPIRE);
     assert_eq!(worker.try_recv(), Some(Snapshot::default()));
