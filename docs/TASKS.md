@@ -75,7 +75,7 @@
 - [x] Spotify와 Chrome 실제 세션 2개의 표지, 고정·해제와 교차 선택 20회
 - [x] 활성 앱 임시 규칙, 전역 단축키, 포터블 8분 숨김 측정, 4시간용 CSV 기록 도구의 단기 검사
 - [x] v0.3.0 위에 설치할 때 남는 지원 파일 221개(156.4 MiB) 정리 및 사용자 파일 보존 회귀 검사
-- [ ] Windows 빌드의 checkout·upload-artifact 액션에 표시된 Node.js 실행 버전 경고 검토
+- [x] [Windows 빌드](RELEASE.md)의 checkout·upload-artifact·download-artifact를 Node.js 24 지원 버전으로 갱신하고 개발 브랜치에서 다운로드한 파일의 SHA-256 대조
 - [ ] 별도 VC 런타임이 없는 Windows x64 PC에서 포터블과 설치본 각각 실행
 - [ ] Spotify 20곡, 브라우저 탭 두 개와 닫기, 실제 게임에서 입력·Alt+Tab, 4시간 사용과 로그인 확인
 

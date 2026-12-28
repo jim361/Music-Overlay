@@ -34,7 +34,7 @@
 
 잔여 파일은 설치 직후 개수와 크기를 별도 경고로 기록한다. 이 경고가 있어도 빌드 자체는 성공할 수 있다. 다음 수정에서 구버전이 설치한 파일과 사용자가 추가한 파일을 구분하고, 사용자 파일과 두 설정 원본을 보존하는지 확인해야 한다. 이번 작업에서는 설치 프로그램의 삭제 동작을 변경하지 않았다.
 
-[세 번째 작업 로그](https://github.com/jim361/Music-Overlay/actions/runs/52275574949/job/161662851422)에는 `actions/checkout@v4`, `actions/upload-artifact@v4`를 Node.js 24로 강제 실행했다는 경고도 있었다. 산출물 업로드는 성공했다. 워크플로 유지보수 시 호환 버전을 검토한다.
+[세 번째 작업 로그](https://github.com/jim361/Music-Overlay/actions/runs/52275574949/job/161662851422)에는 `actions/checkout@v4`, `actions/upload-artifact@v4`를 Node.js 24로 강제 실행했다는 경고도 있었다. 산출물 업로드는 성공했다. 이후 [Windows 빌드](RELEASE.md)에서 다운로드 액션을 포함한 세 액션을 Node.js 24 지원 버전으로 갱신했다.
 
 ## 미디어 및 리소스
 
