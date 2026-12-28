@@ -120,6 +120,18 @@ impl Dialog {
     }
 
     fn closed(&self) {
+        // Commands from the buttons finish before the owning UI thread tears
+        // down the controls. Direct WM_CLOSE / DestroyWindow are already done.
+        unsafe {
+            if IsWindow(self.0) != 0 {
+                let mut msg = MSG::default();
+                assert_ne!(
+                    PeekMessageW(&mut msg, self.0, WM_CLOSE, WM_CLOSE, PM_REMOVE),
+                    0
+                );
+                DispatchMessageW(&msg);
+            }
+        }
         assert!(matches!(self.action(), Action::Closed));
         assert!(matches!(self.1.try_recv(), Err(TryRecvError::Disconnected)));
         assert_eq!(unsafe { IsWindow(self.0) }, 0);
@@ -133,6 +145,23 @@ impl Drop for Dialog {
                 DestroyWindow(self.0);
             }
         }
+    }
+}
+
+#[test]
+fn close_buttons_return_before_destruction_and_only_commit_once() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    for first in [IDOK, IDCANCEL] {
+        let d = Dialog::open(Settings::default(), false);
+        d.click(first);
+        assert_ne!(unsafe { IsWindow(d.item(first)) }, 0);
+        d.click(IDOK);
+        d.click(IDCANCEL);
+        if first == IDOK {
+            assert!(matches!(d.action(), Action::Apply(..)));
+        }
+        d.quiet();
+        d.closed();
     }
 }
 
@@ -720,8 +749,7 @@ fn repeated_open_close_releases_native_resources() {
         d.closed();
         eprintln!("cycle {i}: closed, pump");
     };
-    // A synchronous BM_CLICK destroys the dialog before Windows has processed
-    // posted UI cleanup. Pump the creating thread as the application does.
+    // Pump the creator thread after the deferred close to settle posted cleanup.
     let settled_count = || {
         for step in 0..=4 {
             if step != 0 {

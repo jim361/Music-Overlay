@@ -760,6 +760,7 @@ struct Panel {
     send: Sender<Action>,
     draft: RefCell<Draft>,
     swatches: Cell<[u32; 6]>,
+    closing: Cell<bool>,
     closed: Cell<bool>,
 }
 
@@ -1034,14 +1035,18 @@ impl Panel {
         let ui = &self.ui;
         match (id, code) {
             (IDOK | IDCANCEL, BN_CLICKED) => {
+                // The button may still be processing BM_CLICK. Destroying its
+                // parent synchronously can invalidate the active USER32 control.
+                // Close on the next message turn, after the button has returned.
+                if unsafe { PostMessageW(ui.hwnd, WM_CLOSE, 0, 0) } == 0 {
+                    return;
+                }
+                self.closing.set(true);
                 if id == IDOK {
                     self.emit(Action::Apply(
                         d.settings.clone(),
                         Box::new(std::mem::take(&mut d.rules)),
                     ));
-                }
-                unsafe {
-                    DestroyWindow(ui.hwnd);
                 }
             }
             (GENERAL..=LAST_PAGE, BN_CLICKED) => ui.show_page(id),
@@ -1299,7 +1304,9 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         }
         WM_COMMAND => {
             // Updating edit controls synchronously sends more WM_COMMANDs.
-            if let Ok(mut d) = panel.draft.try_borrow_mut() {
+            if !panel.closing.get()
+                && let Ok(mut d) = panel.draft.try_borrow_mut()
+            {
                 panel.command((w & 0xffff) as i32, ((w >> 16) & 0xffff) as u32, &mut d);
             }
             1
@@ -1400,6 +1407,7 @@ pub fn open(
         ui,
         send,
         swatches: Cell::new(colors(&settings)),
+        closing: Cell::new(false),
         closed: Cell::new(false),
         draft: RefCell::new(Draft {
             settings,
