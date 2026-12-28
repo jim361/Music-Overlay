@@ -7,6 +7,7 @@ $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if ($Build) { & (Join-Path $PSScriptRoot "build_exe.ps1") }
 $exe = Get-Item -LiteralPath (Join-Path $root 'dist\native\MusicSkinOverlay.exe')
+& (Join-Path $root 'scripts\check_native.ps1') -Path $exe.FullName
 $nativeVersion = "v$($exe.VersionInfo.ProductVersion)"
 if (!$Version) { $Version = $nativeVersion }
 if ($Version -ne $nativeVersion -and $Version -notmatch '^dev-[a-f0-9]+$') {

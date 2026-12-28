@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "music-overlay"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "embed-resource",
  "image",

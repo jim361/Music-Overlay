@@ -17,6 +17,7 @@ if (-not (Test-Path $distExe)) {
     throw "Installer build failed: build output not found at $distExe. Run scripts\build_exe.ps1 first."
 }
 
+& (Join-Path $root 'scripts\check_native.ps1') -Path $distExe
 $nativeVersion = "v$((Get-Item -LiteralPath $distExe).VersionInfo.ProductVersion)"
 if (!$Version) { $Version = $nativeVersion }
 if ($Version -ne $nativeVersion -and $Version -notmatch '^dev-[a-f0-9]+$') {
