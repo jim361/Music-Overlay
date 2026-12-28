@@ -70,9 +70,24 @@ if ((Get-FileHash -LiteralPath $legacy).Hash -ne $before) { throw 'Upgrade chang
 $left = @($oldFiles | Where-Object { Test-Path -LiteralPath $_.FullName })
 $bytes = ($left | Measure-Object -Property Length -Sum).Sum
 Write-Host "Legacy files after upgrade: $($left.Count) of $($oldFiles.Count), $([long]$bytes) bytes"
+if ($left.Count) {
+    Write-Host "::warning title=Old files remain after in-place upgrade::$($left.Count) support files ($([long]$bytes) bytes) remain from v0.3.0."
+}
 $env:MUSIC_OVERLAY_EXE = $app
 cargo test --locked --manifest-path "$root\native\Cargo.toml" --test lifecycle packaged_v030 -- --ignored --test-threads=1
 if ($LASTEXITCODE) { throw 'Migration test failed' }
 Test-OverlayRemoval
 if ((Get-FileHash -LiteralPath $legacy).Hash -ne $before) { throw 'Uninstall changed settings' }
 Write-Host 'Upgrade, path reuse, installed EXE, settings migration and removal passed'
+
+# Test the alternative upgrade sequence in the same disposable profile.
+Invoke-OverlayProcess $old $install
+if (!(Test-Path -LiteralPath $app) -or !(Test-Path -LiteralPath $reg)) { throw 'Old install missing' }
+Test-OverlayRemoval
+if ((Get-FileHash -LiteralPath $legacy).Hash -ne $before) { throw 'Legacy removal changed settings' }
+Invoke-OverlayProcess $setup.FullName $install
+Test-InstalledOverlay
+if ($oldFiles | Where-Object { Test-Path -LiteralPath $_.FullName }) { throw 'Legacy files in fresh install' }
+if ((Get-FileHash -LiteralPath $legacy).Hash -ne $before) { throw 'Reinstall changed settings' }
+Test-OverlayRemoval
+Write-Host 'Remove v0.3.0 first and install v0.7.1: original settings retained, zero legacy files'
