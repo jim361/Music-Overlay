@@ -70,9 +70,19 @@ jobs:
       - name: Download the development build for verification
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop/v0.7'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
+        with: &download_options
           name: MusicSkinOverlay-win-x64
-          path: ${{ runner.temp }}/downloaded-build
+          path: ${{ runner.temp }}/artifact-archive
+          skip-decompress: true
+      # Avoid the deprecated Buffer constructor in the action's ZIP extractor.
+      - name: Extract the verified archive with .NET
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop/v0.7'
+        shell: pwsh
+        run: &extract_build |
+          $archives = @(Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'artifact-archive') -File)
+          if ($archives.Count -ne 1) { throw 'Expected a single artifact archive' }
+          $dest = Join-Path $env:RUNNER_TEMP 'downloaded-build'
+          [System.IO.Compression.ZipFile]::ExtractToDirectory($archives[0].FullName, $dest)
       - name: Compare downloaded ZIP and installer with the originals
         if: github.event_name == 'push' && github.ref == 'refs/heads/develop/v0.7'
         shell: pwsh
@@ -97,12 +107,13 @@ jobs:
       contents: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: MusicSkinOverlay-win-x64
-          path: artifacts
+        with: *download_options
+      - name: Extract the verified archive with .NET
+        shell: pwsh
+        run: *extract_build
       - name: Publish tagged build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $assets = (Get-ChildItem artifacts -File).FullName
+          $assets = (Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'downloaded-build') -File).FullName
           gh release create $env:GITHUB_REF_NAME @assets --verify-tag --repo $env:GITHUB_REPOSITORY --title $env:GITHUB_REF_NAME --generate-notes

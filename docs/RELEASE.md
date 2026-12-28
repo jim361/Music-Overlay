@@ -75,7 +75,9 @@ python -B scripts\measure_memory.py dist\native\MusicSkinOverlay.exe --dummy
 
 [Windows Build](../.github/workflows/windows-build.yml)는 Node.js 24를 사용하는 [checkout v7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1), [upload-artifact v7.0.2](https://github.com/actions/upload-artifact/releases/tag/v7.0.2), [download-artifact v8.0.2](https://github.com/actions/download-artifact/releases/tag/v8.0.2)의 커밋을 고정한다. 버전을 올릴 때는 `action.yml`의 `runs.using`을 확인하고 다운로드 단계 두 곳을 함께 갱신한다.
 
-`develop/v0.7`에 푸시하면 빌드가 끝난 뒤 업로드한 ZIP과 설치 프로그램을 임시 폴더로 다시 받는다. 파일 개수, 이름과 SHA-256이 원본과 일치해야 한다. 실행 로그에서 두 파일의 `Verified download`와 Node.js 경고 유무를 확인한다. 이 검사는 릴리스를 생성하지 않는다.
+`develop/v0.7`에 푸시하면 빌드가 끝난 뒤 업로드한 ZIP과 설치 프로그램을 임시 폴더로 다시 받는다. 다운로드 액션은 아카이브의 해시를 검증하고, .NET이 바깥쪽 압축만 푼다. 이렇게 하면 액션 내장 압축 해제 단계의 Node.js `Buffer()` 경고를 피하면서 원본 포터블 ZIP을 유지할 수 있다. 태그 배포도 같은 다운로드 설정과 압축 해제 코드를 사용한다.
+
+개발 브랜치에서는 파일 개수, 이름과 SHA-256이 원본과 일치해야 한다. 실행 로그에서 두 파일의 `Verified download`와 Node.js 경고 유무를 확인한다. 이 검사는 릴리스를 생성하지 않는다.
 
 `develop/v0.7` 푸시의 GitHub 호스팅 Windows 작업에서만 [설치 검사](../scripts/test_installer_ci.ps1)를 실행한다. 기존 공개 v0.3.0 설치본의 해시를 먼저 검증한다. 설치와 제거 후 설정과 사용자 파일의 해시가 다르거나, 원본 상태인 v0.3.0 위에 덮어쓴 뒤 지원 파일이 남으면 CI가 실패한다. 수정하거나 잠근 파일이 있을 때의 보존 기준은 [파트 14](STAGE-14.md)에 정리했다.
 
