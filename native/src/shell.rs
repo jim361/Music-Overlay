@@ -285,7 +285,8 @@ pub fn cursor() -> POINT {
     p
 }
 
-pub const CMD_TOGGLE: usize = 1;
+pub const CMD_SHOW: usize = 1;
+pub const CMD_HIDE: usize = 9;
 pub const CMD_SETTINGS: usize = 2;
 pub const CMD_EXIT: usize = 3;
 pub const CMD_REFRESH: usize = 4;
@@ -315,7 +316,7 @@ impl MenuState<'_> {
             CMD_CLICK | CMD_LOCK | CMD_RESET | CMD_PRESET.. => {
                 !self.editing && self.active.is_none()
             }
-            CMD_TOGGLE => self.active != Some("") && !self.editing,
+            CMD_SHOW | CMD_HIDE => self.active != Some("") && !self.editing,
             _ => true,
         }
     }
@@ -345,14 +346,15 @@ pub fn menu(
         let line = || {
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
         };
-        let label = if visible {
-            tr("숨기기", "Hide")
+        // TrackPopupMenu may stay open beyond the auto-hide deadline.
+        let (command, label) = if visible {
+            (CMD_HIDE, tr("숨기기", "Hide"))
         } else {
-            tr("표시", "Show")
+            (CMD_SHOW, tr("표시", "Show"))
         };
         item(
             menu,
-            CMD_TOGGLE,
+            command,
             &format!("{label}{}", if hotkey { "\tCtrl+Alt+O" } else { "" }),
             false,
         );
@@ -504,5 +506,8 @@ mod tests {
         menu.active = Some("Gaming");
         assert!(!menu.allows(CMD_PRESET) && !menu.allows(CMD_CLICK));
         assert!(menu.allows(CMD_GAME_AUTO) && menu.allows(CMD_SOURCE));
+        assert!(menu.allows(CMD_SHOW) && menu.allows(CMD_HIDE));
+        menu.active = Some("");
+        assert!(!menu.allows(CMD_SHOW) && !menu.allows(CMD_HIDE));
     }
 }

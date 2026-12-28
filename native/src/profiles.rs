@@ -6,6 +6,12 @@ use music_overlay::{
 };
 use std::time::Instant;
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProfileChange {
+    Switch,
+    Refresh,
+}
+
 #[derive(Default)]
 pub struct Profiles {
     foreground: Foreground,
@@ -20,18 +26,18 @@ impl Profiles {
         self.refresh = true;
     }
 
-    pub fn poll(&mut self, store: &Store, now: Instant) -> bool {
+    pub fn poll(&mut self, store: &Store, now: Instant) -> Option<ProfileChange> {
         let target = self
             .foreground
             .poll(store.game_auto, &store.game_rules, now);
         if target == self.active.as_deref() && !self.refresh {
-            return false;
+            return None;
         }
         let target = target.map(str::to_owned);
         self.select(store, target)
     }
 
-    fn select(&mut self, store: &Store, target: Option<String>) -> bool {
+    fn select(&mut self, store: &Store, target: Option<String>) -> Option<ProfileChange> {
         let refreshed = std::mem::take(&mut self.refresh);
         let old = self.active.take();
         self.overlay = target.as_deref().and_then(|name| {
@@ -48,7 +54,11 @@ impl Profiles {
             Some(profile)
         });
         self.active = target.filter(|name| name.is_empty() || self.overlay.is_some());
-        self.active != old || refreshed
+        if self.active != old {
+            Some(ProfileChange::Switch)
+        } else {
+            refreshed.then_some(ProfileChange::Refresh)
+        }
     }
 
     pub fn name(&self) -> Option<&str> {
@@ -70,7 +80,10 @@ mod tests {
         let mut store = Store::default();
         store.save_preset("my game", Settings::default());
         let mut p = Profiles::default();
-        assert!(p.select(&store, Some("my game".into())));
+        assert_eq!(
+            p.select(&store, Some("my game".into())),
+            Some(ProfileChange::Switch)
+        );
         assert!(!p.overlay().unwrap().click_through);
         store.save_preset(
             "my game",
@@ -80,9 +93,12 @@ mod tests {
             },
         );
         p.invalidate();
-        assert!(p.select(&store, Some("my game".into())));
+        assert_eq!(
+            p.select(&store, Some("my game".into())),
+            Some(ProfileChange::Refresh)
+        );
         assert!(p.overlay().unwrap().click_through);
-        assert!(p.poll(&store, Instant::now()));
+        assert_eq!(p.poll(&store, Instant::now()), Some(ProfileChange::Switch));
         assert!(p.overlay().is_none());
     }
 
@@ -101,22 +117,31 @@ mod tests {
         store.save_preset("Custom", custom);
         let original = store.clone();
         let mut profiles = Profiles::default();
-        assert!(profiles.select(&store, Some("Gaming".into())));
+        assert_eq!(
+            profiles.select(&store, Some("Gaming".into())),
+            Some(ProfileChange::Switch)
+        );
         assert!(profiles.overlay().unwrap().click_through);
-        assert!(profiles.select(&store, Some("Custom".into())));
+        assert_eq!(
+            profiles.select(&store, Some("Custom".into())),
+            Some(ProfileChange::Switch)
+        );
         let cfg = profiles.overlay().unwrap();
         assert_eq!(
             (cfg.source.as_str(), cfg.language.as_str(), cfg.width),
             ("chrome", "ko", 654)
         );
-        assert!(profiles.select(&store, Some(String::new())));
+        assert_eq!(
+            profiles.select(&store, Some(String::new())),
+            Some(ProfileChange::Switch)
+        );
         assert!(profiles.hidden());
         assert!(profiles.overlay().is_none());
-        assert!(profiles.select(&store, None));
+        assert_eq!(profiles.select(&store, None), Some(ProfileChange::Switch));
         assert!(!profiles.hidden());
         assert_eq!(store, original);
         assert!(profiles.overlay().is_none());
-        assert!(!profiles.select(&store, Some("deleted".into())));
+        assert_eq!(profiles.select(&store, Some("deleted".into())), None);
         assert!(profiles.name().is_none());
     }
 }

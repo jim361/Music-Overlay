@@ -115,7 +115,7 @@ impl Renderer {
         let art = if s.show_art { side } else { 0 };
         let x = pad + art + gap;
         // Late images and same-size replacements arrive as new shared artwork.
-        let need_cover = s.show_art || (s.show_progress && s.auto_accent);
+        let need_cover = s.show_art || (s.auto_accent && (s.show_progress || s.opacity > 0));
         let changed = need_cover && self.cover.update(content.art, side);
         let tint = if need_cover && s.auto_accent {
             self.cover.accent

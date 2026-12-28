@@ -2,7 +2,7 @@ use crate::{
     game,
     media::{MediaWorker, Snapshot},
     playback::{Playback, has_media},
-    profiles::Profiles,
+    profiles::{ProfileChange, Profiles},
     render::{Content, Renderer},
     shell::{self, Shell},
 };
@@ -179,7 +179,6 @@ impl Desktop {
             }
             worker.configure(&self.store.active.source, &self.store.media);
         }
-        self.playback.muted = false;
         self.preview(None);
         true
     }
@@ -236,10 +235,14 @@ impl Desktop {
         }
         let watching = self.store.game_auto && !self.store.game_rules.is_empty();
         let idle_ms = if watching { 600 } else { 1000 };
-        if self.preview.is_none() && self.drag.is_none() && self.profiles.poll(&self.store, now) {
+        if self.preview.is_none()
+            && self.drag.is_none()
+            && let Some(change) = self.profiles.poll(&self.store, now)
+        {
             self.input();
-            if self.profiles.overlay().is_some() {
-                self.playback.enter_profile(now);
+            if change == ProfileChange::Switch {
+                self.playback
+                    .switch_profile(self.profiles.overlay().is_some(), now);
             }
             self.dirty = true;
         }
@@ -323,7 +326,7 @@ impl Desktop {
         Ok(())
     }
     fn toggle(&mut self) {
-        if self.profiles.hidden() {
+        if self.profiles.hidden() || self.preview.is_some() {
             return;
         }
         let s = self.profiles.overlay().unwrap_or(&self.store.active);
@@ -403,8 +406,10 @@ impl Desktop {
                 self.running = false;
                 return false;
             }
-            shell::CMD_TOGGLE => {
-                self.toggle();
+            shell::CMD_SHOW | shell::CMD_HIDE => {
+                self.playback
+                    .set_visible(id == shell::CMD_SHOW, Instant::now());
+                self.dirty = true;
                 return false;
             }
             shell::CMD_REFRESH => {
@@ -615,6 +620,24 @@ mod tests {
         assert!(!through() && app.last_frame.is_some());
         assert_eq!(app.store.active, base);
         assert!(!app.shell.visible());
+    }
+
+    #[test]
+    fn applying_settings_does_not_unmute_a_hidden_card() {
+        let mut app = Desktop::start(true, true).unwrap().unwrap();
+        app.toggle();
+        assert!(app.playback.muted);
+        let mut next = app.store.clone();
+        next.active.language = "en".into();
+        app.preview(Some(next.active.clone()));
+        app.toggle();
+        assert!(app.playback.muted);
+        assert!(app.apply(next));
+        app.tick().unwrap();
+        assert!(app.playback.muted && app.last_frame.is_none());
+        app.toggle();
+        app.tick().unwrap();
+        assert!(!app.playback.muted && app.last_frame.is_some());
     }
 
     #[test]

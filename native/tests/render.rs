@@ -193,6 +193,42 @@ fn supported_cover_formats_and_transparent_fallback() {
 }
 
 #[test]
+fn title_only_auto_accent_tracks_artwork_only_for_a_visible_background() {
+    let mut renderer = Renderer::new();
+    let mut s = Settings {
+        show_title: true,
+        auto_accent: true,
+        ..blank()
+    };
+    let red = decode(&png(RgbaImage::from_pixel(4, 4, Rgba([255, 0, 0, 255])))).unwrap();
+    let green = decode(&png(RgbaImage::from_pixel(4, 4, Rgba([0, 255, 0, 255])))).unwrap();
+    let mut song = Content {
+        art: Some(&red),
+        ..track()
+    };
+    // No visible consumer of the cover yet. Leave the artwork cache untouched.
+    let transparent = renderer.draw(&s, &song, 96, 0);
+    assert_eq!(pixel(&transparent, 20, 5), [0; 4]);
+    assert_eq!(std::sync::Arc::strong_count(&red), 1);
+    s.opacity = 90;
+    s.auto_accent = false;
+    let plain = renderer.draw(&s, &song, 96, 0);
+    assert_eq!(std::sync::Arc::strong_count(&red), 1);
+
+    s.auto_accent = true;
+    let warm = renderer.draw(&s, &song, 96, 0);
+    song.art = Some(&green);
+    let cool = renderer.draw(&s, &song, 96, 0);
+    // Sample the top padding, outside the title, in BGRA order.
+    let base = pixel(&plain, 20, 5);
+    assert!(pixel(&warm, 20, 5)[2] > base[2]);
+    assert!(pixel(&cool, 20, 5)[1] > pixel(&warm, 20, 5)[1]);
+    assert_eq!(pixel(&cool, 20, 5)[3], base[3]);
+    song.art = None;
+    assert!(renderer.draw(&s, &song, 96, 0).bgra == plain.bgra);
+}
+
+#[test]
 fn auto_accent_without_visible_cover_and_bounded_position() {
     let mut renderer = Renderer::new();
     let mut s = Settings {

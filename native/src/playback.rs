@@ -11,6 +11,8 @@ pub struct Playback {
     pub changed: Option<Instant>,
     sampled: Option<Instant>,
     reveal: Option<Instant>,
+    in_profile: bool,
+    profile_reveal: Option<Instant>,
     announced: bool,
 }
 
@@ -28,6 +30,7 @@ impl Playback {
         if new_track || !has_media(&next) {
             self.changed = Some(now);
             self.reveal = None;
+            self.profile_reveal = None;
             self.announced = false;
         }
         if has_media(&next) && next.playing && !self.announced {
@@ -66,22 +69,31 @@ impl Playback {
             return true;
         }
         has_media(&self.track)
-            && self.reveal.is_some_and(|t| {
+            && self.profile_reveal.or(self.reveal).is_some_and(|t| {
                 now.saturating_duration_since(t) < Duration::from_secs(s.seconds.into())
             })
     }
     pub fn toggle(&mut self, s: &Settings, now: Instant) {
-        self.muted = self.visible(s, now);
-        if !self.muted {
-            self.reveal = Some(now);
+        self.set_visible(!self.visible(s, now), now);
+    }
+    pub fn set_visible(&mut self, show: bool, now: Instant) {
+        self.muted = !show;
+        if show {
+            if self.in_profile {
+                self.profile_reveal = Some(now);
+            } else {
+                self.reveal = Some(now);
+            }
             self.changed = Some(now);
         }
     }
-    // Entering a game can show the current song once. An explicit hide wins.
+    // Profile notifications must never extend the desktop's track deadline.
     #[allow(dead_code)]
-    pub fn enter_profile(&mut self, now: Instant) {
-        if !self.muted && self.track.playing && has_media(&self.track) {
-            self.reveal = Some(now);
+    pub fn switch_profile(&mut self, active: bool, now: Instant) {
+        self.in_profile = active;
+        self.profile_reveal = None;
+        if active && !self.muted && self.track.playing && has_media(&self.track) {
+            self.profile_reveal = Some(now);
             self.changed = Some(now);
         }
     }
@@ -112,12 +124,59 @@ mod tests {
         p.sample(song("A"), t);
         let later = t + Duration::from_secs(8);
         assert!(!p.visible(&cfg, later));
-        p.enter_profile(later);
+        p.switch_profile(true, later);
         assert!(p.visible(&cfg, later));
         assert!(!p.visible(&cfg, later + Duration::from_secs(5)));
         p.toggle(&cfg, later);
-        p.enter_profile(later);
+        p.switch_profile(true, later);
         assert!(!p.visible(&cfg, later));
+    }
+
+    #[test]
+    fn restoring_desktop_preserves_original_track_deadline() {
+        let mut p = Playback::default();
+        let game = Settings::default().preset("Gaming");
+        let base = Settings {
+            seconds: 60,
+            ..game.clone()
+        };
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        p.sample(song("A"), start);
+        p.switch_profile(true, at(40));
+        p.switch_profile(false, at(46));
+        assert!(p.visible(&base, at(59)));
+        assert!(!p.visible(&base, at(60)));
+        p.switch_profile(true, at(61));
+        assert!(p.visible(&game, at(61)));
+        assert!(!p.visible(&game, at(67)));
+        p.switch_profile(false, at(67));
+        assert!(!p.visible(&base, at(67)));
+        p.switch_profile(true, at(70));
+        p.sample(song("B"), at(72));
+        p.switch_profile(false, at(80));
+        assert!(p.visible(&base, at(131)));
+        assert!(!p.visible(&base, at(132)));
+    }
+
+    #[test]
+    fn explicit_menu_hide_after_timeout_stays_hidden_until_show() {
+        let game = Settings::default().preset("Gaming");
+        let mut p = Playback::default();
+        let now = Instant::now();
+        let later = now + Duration::from_secs(6);
+        p.sample(song("A"), now);
+        assert!(p.visible(&game, now));
+        assert!(!p.visible(&game, later));
+        p.set_visible(false, later);
+        p.sample(song("B"), later);
+        p.switch_profile(true, later);
+        assert!(!p.visible(&game, later));
+        let shown = later + Duration::from_secs(10);
+        p.set_visible(true, shown);
+        assert!(p.visible(&game, shown));
+        p.switch_profile(false, shown);
+        assert!(!p.visible(&game, shown));
     }
 
     #[test]
