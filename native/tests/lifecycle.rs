@@ -61,6 +61,84 @@ fn close(child: &mut Child, card: HWND) {
 }
 
 #[test]
+#[ignore = "Runs the packaged EXE twice with an isolated v0.3.0 settings file"]
+fn packaged_v030_migration_keeps_original_and_prefers_native_after_save() {
+    let root = std::env::temp_dir().join(format!(
+        "overlay-v030-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&root).unwrap();
+    let dir = root.join("Music Skin Overlay");
+    fs::create_dir(&dir).unwrap();
+    let original = include_bytes!("fixtures/v0.3.0-settings.json");
+    let legacy = dir.join("settings.json");
+    let native = dir.join("native.json");
+    fs::write(&legacy, original).unwrap();
+    let exe = std::env::var_os("MUSIC_OVERLAY_EXE")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_music-overlay").into());
+    let start = || {
+        let child = Command::new(&exe)
+            .env("LOCALAPPDATA", &root)
+            .args(["--dummy", "--open-settings", "--exit-after", "12"])
+            .spawn()
+            .unwrap();
+        wait_for(|| unsafe {
+            let dlg = window(&child, w!("#32770"));
+            !dlg.is_null() && IsWindowVisible(dlg) != 0 && !GetDlgItem(dlg, 70).is_null()
+        });
+        let dlg = window(&child, w!("#32770"));
+        let card = window(&child, w!("MusicOverlayNativeCard"));
+        assert!(!card.is_null());
+        for (id, expected) in [(20, 1), (21, 3)] {
+            let combo = unsafe { GetDlgItem(dlg, id) };
+            assert_eq!(unsafe { SendMessageW(combo, CB_GETCURSEL, 0, 0) }, expected);
+        }
+        (child, card, dlg)
+    };
+    let (mut child, card, dlg) = start();
+    assert!(!native.exists());
+    post(dlg, WM_COMMAND, IDOK as usize);
+    wait_for(|| native.exists() && unsafe { IsWindow(dlg) == 0 });
+    close(&mut child, card);
+    assert_eq!(fs::read(&legacy).unwrap(), original);
+    let saved = Store::load(&native).unwrap();
+    let s = &saved.active;
+    assert_eq!((s.corner.as_str(), s.x, s.y), ("free", -320, 85));
+    assert_eq!(
+        (s.display.as_str(), s.seconds, s.opacity),
+        ("on_change", 8, 73)
+    );
+    assert_eq!(
+        (s.title_size, s.detail_size, s.meta_size, s.width),
+        (17, 12, 10, 390)
+    );
+    assert_eq!(s.font, "Segoe UI");
+    assert!(s.show_art && s.show_title && s.show_time && !s.show_details && !s.show_progress);
+    assert_eq!(
+        (s.title_color, s.detail_color, s.meta_color, s.accent),
+        (0x1234ef, 0x929aa5, 0x707a8a, 0xfcd535)
+    );
+    assert!(s.outline_auto && !saved.game_auto);
+    // A conflicting legacy file must not override the saved English and Chrome selection.
+    let changed = br#"{"overlay":{"language":"ko"},"media":{"selection_mode":"current"}}"#;
+    fs::write(&legacy, changed).unwrap();
+    let (mut child, card, dlg) = start();
+    post(dlg, WM_COMMAND, IDCANCEL as usize);
+    wait_for(|| unsafe { IsWindow(dlg) == 0 });
+    close(&mut child, card);
+    assert_eq!(fs::read(&legacy).unwrap(), changed);
+    assert_eq!(Store::load(&native).unwrap(), saved);
+    fs::remove_file(legacy).unwrap();
+    fs::remove_file(native).unwrap();
+    fs::remove_dir(dir).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
 #[ignore = "Opens the demo overlay, settings, tray and global shortcut on an interactive Windows desktop"]
 fn packaged_preview_cancel_apply_and_restart() {
     let root = std::env::temp_dir().join(format!(

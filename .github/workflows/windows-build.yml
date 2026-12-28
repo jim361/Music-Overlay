@@ -56,6 +56,12 @@ jobs:
         run: |
           .\scripts\test_release.ps1 -Version $env:VERSION
           cargo test --locked --manifest-path native/Cargo.toml --test media_burst -- --ignored --test-threads=1
+      - name: Test Windows installation and upgrade from v0.3.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/develop/v0.7' && runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          QA_RUNNER: ${{ runner.environment }}
+        run: .\scripts\test_installer_ci.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: MusicSkinOverlay-win-x64

@@ -1,0 +1,24 @@
+{
+  "window": { "x": -320, "y": 85 },
+  "media": { "selection_mode": "fixed", "preferred_source": "chrome" },
+  "overlay": {
+    "language": "en",
+    "show_album_art": true,
+    "show_title": true,
+    "show_details": false,
+    "show_time": true,
+    "show_progress_bar": false,
+    "display_mode": "on_change",
+    "auto_hide_seconds": 8,
+    "background_opacity": 0.73,
+    "font_family": "Segoe UI",
+    "title_size": 17,
+    "detail_size": 12,
+    "meta_size": 10,
+    "text_width": 390,
+    "title_color": "#1234ef",
+    "detail_color": "#929aa5",
+    "meta_color": "#707a8a",
+    "accent_color": "#FcD535"
+  }
+}
