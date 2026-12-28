@@ -34,7 +34,7 @@ cargo test --locked --all-targets -- --test-threads=1
 cargo test --locked --test media_burst -- --ignored --test-threads=1 --nocapture
 ```
 
-화면을 사용할 수 있는 Windows 세션에서만 다음 추가 검사를 실행한다. 실제 앱을 먼저 닫는다. 단축키를 잠깐 점유하며 마지막 검사는 테스트 설정으로 앱과 설정 창을 두 번 연다. 창 테스트는 시작 프로그램 등록을 바꾸지 않는다.
+화면을 사용할 수 있는 Windows 세션에서만 다음 추가 검사를 실행한다. 실제 오버레이를 먼저 닫는다. 단축키를 잠깐 점유하며 마지막 두 수명 주기 검사는 각각 임시 설정으로 앱과 설정 창을 두 번 연다. 창 테스트는 시작 프로그램 등록을 바꾸지 않는다.
 
 ```powershell
 cargo test --locked --test media --test render --test session_picker --test artwork -- --ignored --test-threads=1 --nocapture
@@ -45,6 +45,12 @@ Set-Location ..
 ```
 
 세션 선택과 표지 검사는 대표 이미지가 있는 실제 미디어 세션을 준비한다. 활성 창 검사는 일반 앱 하나를 앞에 두고 진행한다. 테스트 창은 숨긴 상태로 전면 앱에만 임시 규칙을 적용한다. 설정 파일을 변경하거나 앱에 입력을 보내지 않는다.
+
+Spotify와 Chrome 양쪽에서 제목과 표지 정보가 제공되는 경우에만 저장소 루트에서 다음 검사를 추가 실행한다. 테스트용 미디어 워커의 세션 선택만 20회 바꾼다.
+
+```powershell
+cargo test --locked --manifest-path native/Cargo.toml --test live_switch -- --ignored --nocapture
+```
 
 `cargo test --locked --test render -- --ignored preview`는 네이티브 테스트 프레임을 `native\target\render-*.png`로 출력한다.
 
@@ -63,7 +69,11 @@ python -B scripts\measure_memory.py dist\native\MusicSkinOverlay.exe --dummy
 
 메모리 측정은 Windows 미디어 서비스 연결이 가능한 사용자 세션에서 실행한다. 샌드박스에서 연결이 차단되면 실제 환경과 직접 비교할 수 없다. [측정 결과](VALIDATION.md)
 
+실제 사용 중인 v0.7.1 한 개를 관찰할 때는 저장소 루트에서 `.\scripts\observe_overlay.ps1`을 실행한다. 기본 4시간, 30초 간격이다. 짧은 확인은 `-Seconds 10 -Interval 2`로 지정한다. [실사용 확인표](STAGE-13-MANUAL.ko.md)에 기록 방법을 정리했다.
+
 ## 배포
+
+`develop/v0.7` 푸시의 GitHub 호스팅 Windows 작업에서만 [설치 검사](../scripts/test_installer_ci.ps1)를 실행한다. 기존 공개 v0.3.0 설치본의 해시와 설치 전후 설정 파일의 해시를 확인한다. [파트 13](STAGE-13.md)에서 덮어쓰기 후 잔여 파일을 발견했다. 기존 설치를 먼저 제거하고 새로 설치한 경우 원본 설정이 유지되고 구버전 파일이 남지 않았다. CI가 성공해도 설치 경고를 별도로 검토한다.
 
 버전은 `native/Cargo.toml`에서 관리하고 `Cargo.lock`을 함께 갱신한다. 빌드 시 실행 파일에 버전이 포함된다. ZIP과 설치 파일은 기본적으로 이 버전으로 이름을 짓는다. 이전 버전 산출물이 섞이지 않도록 패키징 전에 새로 빌드한다.
 
