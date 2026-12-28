@@ -20,7 +20,7 @@
 
 - `dist\native\MusicSkinOverlay.exe`는 단독 실행 파일이다.
 - `artifacts\MusicSkinOverlay-v0.7.1-win-x64.zip`은 실행 파일, 라이선스, 한영 사용 설명서를 포함한다.
-- `artifacts\MusicOverlaySetup-v0.7.1-win-x64.exe`는 기존 AppId를 유지한 설치 마법사다. 사용자 설정은 설치 디렉터리 밖에 저장된다. 기존 Python 버전의 파일이 남을 수 있으므로 업그레이드 테스트를 거친다.
+- `artifacts\MusicOverlaySetup-v0.7.1-win-x64.exe`는 기존 AppId를 유지한 설치 마법사다. 사용자 설정은 설치 디렉터리 밖에 저장된다. [파트 14](STAGE-14.md)의 해시로 구버전 정리를 포함한 설치본을 구분한다.
 
 ## 테스트
 
@@ -73,7 +73,7 @@ python -B scripts\measure_memory.py dist\native\MusicSkinOverlay.exe --dummy
 
 ## 배포
 
-`develop/v0.7` 푸시의 GitHub 호스팅 Windows 작업에서만 [설치 검사](../scripts/test_installer_ci.ps1)를 실행한다. 기존 공개 v0.3.0 설치본의 해시와 설치 전후 설정 파일의 해시를 확인한다. [파트 13](STAGE-13.md)에서 덮어쓰기 후 잔여 파일을 발견했다. 기존 설치를 먼저 제거하고 새로 설치한 경우 원본 설정이 유지되고 구버전 파일이 남지 않았다. CI가 성공해도 설치 경고를 별도로 검토한다.
+`develop/v0.7` 푸시의 GitHub 호스팅 Windows 작업에서만 [설치 검사](../scripts/test_installer_ci.ps1)를 실행한다. 기존 공개 v0.3.0 설치본의 해시를 먼저 검증한다. 설치와 제거 후 설정과 사용자 파일의 해시가 다르거나, 원본 상태인 v0.3.0 위에 덮어쓴 뒤 지원 파일이 남으면 CI가 실패한다. 수정하거나 잠근 파일이 있을 때의 보존 기준은 [파트 14](STAGE-14.md)에 정리했다.
 
 버전은 `native/Cargo.toml`에서 관리하고 `Cargo.lock`을 함께 갱신한다. 빌드 시 실행 파일에 버전이 포함된다. ZIP과 설치 파일은 기본적으로 이 버전으로 이름을 짓는다. 이전 버전 산출물이 섞이지 않도록 패키징 전에 새로 빌드한다.
 

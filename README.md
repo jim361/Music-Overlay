@@ -14,6 +14,10 @@ A native Windows now-playing card for borderless games and desktop work. It uses
 
 This build includes the VC runtime, preserves the current language and source when choosing built-in presets, and keeps playback time and notification deadlines stable across artwork updates and game switches.
 
+v0.3.0 설치본을 업데이트하려면 앱을 종료하고 같은 위치에 새 버전을 설치하세요. 설치 프로그램이 원본과 일치하는 구버전 지원 파일을 정리합니다. [설정과 사용자 파일 보존 기준](docs/STAGE-14.md)을 확인하세요.
+
+To upgrade v0.3.0, exit the overlay and install to the same folder. Setup removes matching legacy support files and keeps settings, edited themes and personal files.
+
 **설정 → 게임**에서 실행 파일별로 프리셋이나 숨김을 지정할 수 있습니다. 자동 전환은 기본적으로 꺼져 있습니다. **설정 → 미디어**에서 앱 우선순위와 제외 목록을 지정하고, 트레이의 **세션 고정**으로 원하는 곡을 선택하세요.
 
 Use **Settings → Games** to switch presets or hide the card when a game has focus. This is off by default. **Settings → Media** controls automatic selection. **Pin session** in the tray follows one Windows media session until it closes.
