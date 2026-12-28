@@ -20,12 +20,16 @@ struct Dialog(HWND, Receiver<Action>);
 
 impl Dialog {
     fn open(settings: Settings, startup: bool) -> Self {
-        let (tx, rx) = mpsc::channel();
         let store = Store {
-            active: settings.clone(),
+            active: settings,
             ..Store::default()
         };
-        let hwnd = panel::open(&store, vec!["Music.Test".into()], startup, tx).unwrap();
+        Self::open_store(&store, startup)
+    }
+
+    fn open_store(store: &Store, startup: bool) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let hwnd = panel::open(store, vec!["Music.Test".into()], startup, tx).unwrap();
         let dialog = Self(hwnd, rx);
         assert!(unsafe { IsWindowVisible(hwnd) } != 0);
         dialog.quiet();
@@ -153,6 +157,25 @@ fn startup_cancel_and_destroy_are_independent() {
             }
         }
         d.closed();
+    }
+}
+
+#[test]
+fn startup_failure_restores_the_checkbox_without_retrying() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    for enabled in [false, true] {
+        let d = Dialog::open(Settings::default(), enabled);
+        d.click(STARTUP);
+        assert!(matches!(d.action(), Action::Startup(on) if on != enabled));
+        panel::sync_startup(d.0, enabled);
+        assert_eq!(
+            unsafe { IsDlgButtonChecked(d.0, STARTUP) } == BST_CHECKED,
+            enabled
+        );
+        d.quiet();
+        d.click(IDCANCEL);
+        d.closed();
+        panel::sync_startup(d.0, !enabled);
     }
 }
 
@@ -456,6 +479,149 @@ fn text_effects_preview_colors_limits_presets_and_apply() {
     reopened.closed();
     assert_eq!(Store::load(&path).unwrap().active, expected);
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn builtins_keep_edited_language_and_source_while_custom_restores_both() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Dialog::open(Settings::default(), false);
+    d.combo(SOURCE, 4);
+    let saved = d.preview();
+    d.click(PRESETS);
+    d.edit(NAME, "Work");
+    d.click(SAVE);
+    assert!(matches!(d.action(), Action::SavePreset(_, s) if s == saved));
+
+    d.click(GENERAL);
+    d.combo(LANGUAGE, 1);
+    d.preview();
+    d.combo(SOURCE, 3);
+    let edited = d.preview();
+    d.click(PRESETS);
+    for (i, name) in ["Gaming", "Desktop", "Minimal"].iter().enumerate() {
+        d.select(i);
+        assert_eq!(d.preview(), edited.preset(name));
+        assert_eq!(d.text(IDOK), "OK");
+        assert_eq!(d.text(SOURCE), "Chrome");
+    }
+    d.select(3);
+    assert_eq!(d.preview(), saved);
+    assert_eq!(d.text(IDOK), "확인");
+    assert_eq!(d.text(SOURCE), "Edge");
+    d.select(0);
+    let expected = saved.preset("Gaming");
+    assert_eq!(d.preview(), expected);
+    d.click(IDOK);
+    assert!(matches!(d.action(), Action::Apply(s, _) if s == expected));
+    d.closed();
+}
+
+#[test]
+fn failed_preset_save_and_overwrite_keep_the_draft_and_restore_choices() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = Store::default();
+    let original = store.active.preset("Minimal");
+    assert!(store.save_preset("Work", original.clone()));
+    let d = Dialog::open_store(&store, false);
+    d.click(LAYOUT);
+    d.edit(WIDTH, "530");
+    let edited = d.preview();
+    d.click(GAMES);
+    d.edit(GAME_EXE, "unfinished");
+    d.combo(GAME_MODE, 4);
+    d.click(PRESETS);
+    for name in ["  New  ", "Work"] {
+        d.edit(NAME, name);
+        d.click(SAVE);
+        assert!(matches!(d.action(), Action::SavePreset(n, s) if n == name.trim() && s == edited));
+        panel::sync_presets(d.0, &store);
+        d.quiet();
+        assert_eq!(unsafe { SendMessageW(d.item(LIST), LB_GETCOUNT, 0, 0) }, 4);
+        assert_eq!(
+            unsafe { SendMessageW(d.item(GAME_MODE), CB_GETCOUNT, 0, 0) },
+            5
+        );
+        assert_eq!(d.text(NAME), name);
+        assert!(d.enabled(SAVE) && !d.enabled(DELETE));
+        assert_eq!(d.text(WIDTH), "530");
+        assert_eq!(d.text(GAME_EXE), "unfinished");
+        assert_eq!(d.text(GAME_MODE), "오버레이 숨김");
+        assert!(!d.enabled(GAME_SET));
+    }
+    d.select(3);
+    assert_eq!(d.preview(), original);
+    d.click(IDCANCEL);
+    d.closed();
+    panel::sync_presets(d.0, &store);
+}
+
+#[test]
+fn failed_preset_delete_restores_only_removed_draft_rules() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = Store::default();
+    assert!(store.save_preset("Work", Settings::default()));
+    store.game_rules.insert("old.exe".into(), "Work".into());
+    store.game_rules.insert("changed.exe".into(), "Work".into());
+    let d = Dialog::open_store(&store, false);
+    d.click(PRESETS);
+    // The dialog appends new items even if the store sorts them before Work.
+    d.edit(NAME, "Arcade");
+    d.click(SAVE);
+    let Action::SavePreset(name, value) = d.action() else {
+        panic!("expected SavePreset")
+    };
+    assert!(store.save_preset(&name, value));
+    d.select(3);
+    d.preview();
+    d.click(LAYOUT);
+    d.edit(WIDTH, "530");
+    let edited = d.preview();
+    d.click(MEDIA);
+    d.edit(PRIORITY, "Edge, Chrome");
+    d.click(GAMES);
+    d.click(GAME_AUTO);
+    d.edit(GAME_EXE, "changed.exe");
+    d.combo(GAME_MODE, 5);
+    d.click(GAME_SET);
+    d.edit(GAME_EXE, "new.exe");
+    d.combo(GAME_MODE, 3);
+    d.click(GAME_SET);
+    d.click(PRESETS);
+    d.click(DELETE);
+    assert!(matches!(d.action(), Action::DeletePreset(name) if name == "Work"));
+    assert_eq!(
+        unsafe { SendMessageW(d.item(GAME_LIST), LB_GETCOUNT, 0, 0) },
+        1
+    );
+    panel::sync_presets(d.0, &store);
+    d.quiet();
+    assert_eq!(d.text(NAME), "Work");
+    assert_eq!(unsafe { SendMessageW(d.item(LIST), LB_GETCURSEL, 0, 0) }, 3);
+    assert!(d.enabled(DELETE));
+    assert_eq!(d.text(GAME_EXE), "new.exe");
+    assert_eq!(d.text(GAME_MODE), "Work");
+    assert!(d.enabled(GAME_DELETE));
+    assert_eq!(
+        unsafe { SendMessageW(d.item(GAME_LIST), LB_GETCOUNT, 0, 0) },
+        3
+    );
+    assert_eq!(
+        unsafe { SendMessageW(d.item(GAME_LIST), LB_GETCURSEL, 0, 0) },
+        1
+    );
+    assert_eq!(d.text(PRIORITY), "Edge, Chrome");
+    d.click(IDOK);
+    let Action::Apply(s, rules) = d.action() else {
+        panic!("expected Apply")
+    };
+    assert_eq!(s, edited);
+    assert_eq!(rules.media.priority, ["edge", "chrome"]);
+    assert!(rules.game_auto);
+    assert_eq!(rules.game_rules.len(), 3);
+    assert_eq!(rules.game_rules["old.exe"], "Work");
+    assert_eq!(rules.game_rules["new.exe"], "Work");
+    assert_eq!(rules.game_rules["changed.exe"], "");
+    d.closed();
 }
 
 #[test]

@@ -59,29 +59,37 @@ fn actions(app: &mut Desktop, panel: &mut HWND, rx: &mpsc::Receiver<Action>) {
         match event {
             Action::Preview(s) => app.preview(Some(s)),
             Action::Apply(s, rules) => {
-                app.store.media = rules.media;
-                app.store.game_auto = rules.game_auto;
-                app.store.game_rules = rules.game_rules;
-                app.store.normalize_rules();
-                app.apply(s);
+                let mut next = app.store.clone();
+                next.active = s;
+                next.media = rules.media;
+                next.game_auto = rules.game_auto;
+                next.game_rules = rules.game_rules;
+                next.normalize_rules();
+                app.apply(next);
             }
             Action::SavePreset(name, s) => {
-                if app.store.save_preset(&name, s) {
-                    app.save()
-                } else {
+                let mut next = app.store.clone();
+                if !next.save_preset(&name, s) {
                     shell::warn(
                         app.store
                             .active
                             .tr("프리셋 이름을 확인하세요.", "Invalid preset name."),
-                    )
+                    );
+                    panel::sync_presets(*panel, &app.store);
+                } else if !app.commit(next) {
+                    panel::sync_presets(*panel, &app.store);
                 }
             }
             Action::DeletePreset(name) => {
-                app.store.remove_preset(&name);
-                app.save();
+                let mut next = app.store.clone();
+                next.remove_preset(&name);
+                if !app.commit(next) {
+                    panel::sync_presets(*panel, &app.store);
+                }
             }
             Action::Startup(on) => {
                 if let Err(e) = game::set_startup(on) {
+                    panel::sync_startup(*panel, game::startup_enabled());
                     shell::warn(&e);
                 }
             }

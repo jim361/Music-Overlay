@@ -98,6 +98,25 @@ fn packaged_preview_cancel_apply_and_restart() {
     let initial = width(card);
     assert!(initial >= 300);
     let select_minimal = |dlg| {
+        // Change the draft first. Built-ins must not restore the language and
+        // media source captured when the window was opened.
+        for (id, index) in [(20, 1), (21, 3)] {
+            let combo = unsafe { GetDlgItem(dlg, id) };
+            assert_eq!(
+                unsafe { SendMessageW(combo, CB_SETCURSEL, index, 0) },
+                index as isize
+            );
+            // Language selection rebuilds the combos. Finish that command
+            // synchronously before selecting the source.
+            unsafe {
+                SendMessageW(
+                    dlg,
+                    WM_COMMAND,
+                    id as usize | ((CBN_SELCHANGE as usize) << 16),
+                    combo as isize,
+                );
+            }
+        }
         post(dlg, WM_COMMAND, 13);
         let list = unsafe { GetDlgItem(dlg, 70) };
         assert_eq!(unsafe { SendMessageW(list, LB_SETCURSEL, 2, 0) }, 2);
@@ -151,12 +170,18 @@ fn packaged_preview_cancel_apply_and_restart() {
     assert!(store.game_auto && store.media.sticky);
     assert_eq!(store.game_rules["overlaygametest.exe"], "Gaming");
     let saved = store.active;
+    assert_eq!(
+        (saved.language.as_str(), saved.source.as_str()),
+        ("en", "chrome")
+    );
     assert_eq!((saved.width, saved.outline_half_px), (210, 4));
     assert!(saved.shadow_enabled && !saved.outline_auto);
     close(&mut child, card);
     let (mut child, card, dlg) = start();
     wait_for(|| width(card) == expected);
     unsafe {
+        assert_eq!(SendMessageW(GetDlgItem(dlg, 20), CB_GETCURSEL, 0, 0), 1);
+        assert_eq!(SendMessageW(GetDlgItem(dlg, 21), CB_GETCURSEL, 0, 0), 3);
         assert_eq!(SendMessageW(GetDlgItem(dlg, 65), CB_GETCURSEL, 0, 0), 4);
         assert_eq!(SendMessageW(GetDlgItem(dlg, 66), BM_GETCHECK, 0, 0), 0);
         assert_eq!(SendMessageW(GetDlgItem(dlg, 67), BM_GETCHECK, 0, 0), 1);

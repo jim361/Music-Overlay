@@ -299,10 +299,26 @@ pub const CMD_SESSION: usize = 30;
 pub const CMD_PRESET: usize = 100;
 pub const SOURCES: [&str; 5] = ["auto", "spotify", "chrome", "edge", "current"];
 
-pub struct GameMenu<'a> {
+pub struct MenuState<'a> {
     pub enabled: bool,
     pub has_rules: bool,
     pub active: Option<&'a str>,
+    pub editing: bool,
+}
+
+impl MenuState<'_> {
+    // The panel owns a draft until OK or Cancel. A tray write to the same
+    // field in the meantime would be silently overwritten by that draft.
+    fn allows(&self, id: usize) -> bool {
+        match id {
+            CMD_GAME_AUTO | CMD_SOURCE..CMD_UNPIN => !self.editing,
+            CMD_CLICK | CMD_LOCK | CMD_RESET | CMD_PRESET.. => {
+                !self.editing && self.active.is_none()
+            }
+            CMD_TOGGLE => self.active != Some("") && !self.editing,
+            _ => true,
+        }
+    }
 }
 
 pub fn menu(
@@ -312,7 +328,7 @@ pub fn menu(
     hotkey: bool,
     presets: &[String],
     sessions: &[(String, bool)],
-    game: GameMenu<'_>,
+    game: MenuState<'_>,
 ) -> usize {
     let tr = |ko, en| s.tr(ko, en);
     unsafe {
@@ -320,7 +336,8 @@ pub fn menu(
         let item = |m, id, text: &str, on| {
             AppendMenuW(
                 m,
-                if on { MF_CHECKED } else { MF_STRING },
+                (if on { MF_CHECKED } else { MF_STRING })
+                    | if game.allows(id) { 0 } else { MF_GRAYED },
                 id,
                 wide(text).as_ptr(),
             );
@@ -346,7 +363,6 @@ pub fn menu(
                 label.push_str("  ·  ");
                 if name.is_empty() {
                     label.push_str(tr("숨김", "Hidden"));
-                    EnableMenuItem(menu, CMD_TOGGLE as u32, MF_BYCOMMAND | MF_GRAYED);
                 } else {
                     label.push_str(&name.replace('&', "&&"));
                 }
@@ -369,7 +385,12 @@ pub fn menu(
         }
         AppendMenuW(
             menu,
-            MF_POPUP,
+            MF_POPUP
+                | if game.allows(CMD_SOURCE) {
+                    0
+                } else {
+                    MF_GRAYED
+                },
             source as usize,
             wide(tr("미디어 소스", "Source")).as_ptr(),
         );
@@ -404,7 +425,12 @@ pub fn menu(
         }
         AppendMenuW(
             menu,
-            MF_POPUP | if game.active.is_some() { MF_GRAYED } else { 0 },
+            MF_POPUP
+                | if game.allows(CMD_PRESET) {
+                    0
+                } else {
+                    MF_GRAYED
+                },
             preset as usize,
             wide(tr("프리셋", "Presets")).as_ptr(),
         );
@@ -418,11 +444,6 @@ pub fn menu(
         );
         item(menu, CMD_LOCK, tr("위치 잠금", "Lock position"), s.locked);
         item(menu, CMD_RESET, tr("위치 초기화", "Reset position"), false);
-        if game.active.is_some() {
-            for id in [CMD_CLICK, CMD_LOCK, CMD_RESET] {
-                EnableMenuItem(menu, id as u32, MF_BYCOMMAND | MF_GRAYED);
-            }
-        }
         line();
         item(menu, CMD_EXIT, tr("종료", "Quit"), false);
         let p = cursor();
@@ -438,6 +459,50 @@ pub fn menu(
         );
         PostMessageW(hwnd, WM_NULL, 0, 0);
         DestroyMenu(menu);
-        id as usize
+        if game.allows(id as usize) {
+            id as usize
+        } else {
+            0
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_cannot_overwrite_an_open_draft() {
+        let mut menu = MenuState {
+            enabled: true,
+            has_rules: true,
+            active: None,
+            editing: true,
+        };
+        for command in [
+            CMD_GAME_AUTO,
+            CMD_CLICK,
+            CMD_LOCK,
+            CMD_RESET,
+            CMD_SOURCE,
+            CMD_SOURCE + 4,
+            CMD_PRESET + 1,
+        ] {
+            assert!(!menu.allows(command));
+        }
+        for command in [
+            CMD_SETTINGS,
+            CMD_EXIT,
+            CMD_REFRESH,
+            CMD_UNPIN,
+            CMD_SESSION + 1,
+        ] {
+            assert!(menu.allows(command));
+        }
+        menu.editing = false;
+        assert!(menu.allows(CMD_PRESET) && menu.allows(CMD_GAME_AUTO));
+        menu.active = Some("Gaming");
+        assert!(!menu.allows(CMD_PRESET) && !menu.allows(CMD_CLICK));
+        assert!(menu.allows(CMD_GAME_AUTO) && menu.allows(CMD_SOURCE));
     }
 }

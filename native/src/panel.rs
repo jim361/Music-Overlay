@@ -739,7 +739,20 @@ struct Draft {
     settings: Settings,
     rules: Rules,
     presets: Vec<(String, Settings)>,
+    preset_undo: Option<PresetUndo>,
     palette: [u32; 16],
+}
+
+// Only the last immediate preset operation can fail. Keep the inputs that
+// rebuilding the two lists clears, and only the draft rules removed by a delete.
+struct PresetUndo {
+    name: String,
+    previous_index: Option<usize>,
+    selected: Option<usize>,
+    game_exe: String,
+    game_mode: usize,
+    game_row: usize,
+    removed_rules: Vec<(String, String)>,
 }
 
 struct Panel {
@@ -954,11 +967,33 @@ impl Panel {
     }
 
     fn edit_preset(&self, id: i32, d: &mut Draft) {
-        let name = self.ui.text(NAME).trim().to_owned();
+        let ui = &self.ui;
+        let input = ui.text(NAME);
+        let name = input.trim().to_owned();
         if !valid_name(&name) {
             return;
         }
         let index = d.presets.iter().position(|(n, _)| *n == name);
+        let selected = ui.msg(LIST, LB_GETCURSEL, 0, 0) as usize;
+        if id == DELETE && index != Some(selected) {
+            return;
+        }
+        d.preset_undo = Some(PresetUndo {
+            name: input,
+            previous_index: index,
+            selected: (selected < d.presets.len()).then_some(selected),
+            game_exe: ui.text(GAME_EXE),
+            game_mode: ui.msg(GAME_MODE, CB_GETCURSEL, 0, 0) as usize,
+            game_row: ui.msg(GAME_LIST, LB_GETCURSEL, 0, 0) as usize,
+            removed_rules: if id == DELETE {
+                d.rules
+                    .game_rules
+                    .extract_if(.., |_, target| *target == name)
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        });
         if id == SAVE {
             let i = if let Some(i) = index {
                 d.presets[i].1 = d.settings.clone();
@@ -969,11 +1004,8 @@ impl Panel {
             };
             self.preset_list(d, Some(i));
             self.emit(Action::SavePreset(name, d.settings.clone()));
-        } else if let Some(i) = index
-            && self.ui.msg(LIST, LB_GETCURSEL, 0, 0) == i as isize
-        {
-            d.presets.remove(i);
-            d.rules.game_rules.retain(|_, target| target != &name);
+        } else {
+            d.presets.remove(selected);
             self.preset_list(d, None);
             self.emit(Action::DeletePreset(name));
         }
@@ -1039,7 +1071,11 @@ impl Panel {
             (LIST, LBN_SELCHANGE) => {
                 let i = ui.msg(LIST, LB_GETCURSEL, 0, 0) as usize;
                 if let Some((name, settings)) = d.presets.get(i) {
-                    d.settings = settings.clone();
+                    d.settings = if BUILTINS.contains(&name.as_str()) {
+                        d.settings.preset(name)
+                    } else {
+                        settings.clone()
+                    };
                     ui.set(NAME, name);
                     self.refresh(d);
                     self.emit(Action::Preview(d.settings.clone()));
@@ -1193,6 +1229,49 @@ thread_local! {
     static PANELS: RefCell<HashMap<HWND, Rc<Panel>>> = RefCell::default();
 }
 
+fn find_panel(hwnd: HWND) -> Option<Rc<Panel>> {
+    PANELS.with(|map| map.borrow().get(&hwnd).cloned())
+}
+
+/// Reflect the actual Windows startup setting without sending another action.
+pub fn sync_startup(hwnd: HWND, enabled: bool) {
+    if let Some(panel) = find_panel(hwnd) {
+        panel.ui.check(STARTUP, enabled);
+    }
+}
+
+/// Roll back a failed immediate save/delete on the UI thread. Preserve edits
+/// that have not yet been applied, including game rules absent from the store.
+pub fn sync_presets(hwnd: HWND, store: &Store) {
+    let Some(panel) = find_panel(hwnd) else {
+        return;
+    };
+    let Ok(mut d) = panel.draft.try_borrow_mut() else {
+        return;
+    };
+    let Some(undo) = d.preset_undo.take() else {
+        return;
+    };
+    // Restore just this entry. Rebuilding from store.choices() would sort
+    // presets appended in this session and move both lists' selections.
+    let name = undo.name.trim();
+    d.presets.retain(|(n, _)| n != name);
+    if let Some(i) = undo.previous_index
+        && let Some(previous) = store.custom.get(name)
+    {
+        d.presets.insert(i, (name.to_owned(), previous.clone()));
+        d.rules.game_rules.extend(undo.removed_rules);
+    }
+    panel.preset_list(&d, undo.selected.filter(|&i| i < d.presets.len()));
+    panel.ui.set(NAME, &undo.name);
+    panel.preset_buttons(&d);
+    panel.show_games(&d, None);
+    panel.ui.msg(GAME_MODE, CB_SETCURSEL, undo.game_mode, 0);
+    panel.ui.msg(GAME_LIST, LB_SETCURSEL, undo.game_row, 0);
+    panel.ui.set(GAME_EXE, &undo.game_exe);
+    panel.game_controls(&d);
+}
+
 unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> isize {
     if msg == WM_INITDIALOG {
         return 1;
@@ -1208,7 +1287,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
     if !matches!(msg, WM_CLOSE | WM_COMMAND | WM_CTLCOLORSTATIC) {
         return 0;
     }
-    let Some(panel) = PANELS.with(|map| map.borrow().get(&hwnd).cloned()) else {
+    let Some(panel) = find_panel(hwnd) else {
         return 0;
     };
     match msg {
@@ -1330,6 +1409,7 @@ pub fn open(
                 game_rules: store.game_rules.clone(),
             },
             presets,
+            preset_undo: None,
             palette: [0xffffff; 16],
         }),
     });

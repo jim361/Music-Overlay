@@ -20,6 +20,11 @@ use windows_sys::Win32::{
     },
 };
 
+struct Drag {
+    offset: POINT,
+    position: Option<POINT>,
+}
+
 pub struct Desktop {
     pub shell: Shell,
     pub store: Store,
@@ -32,7 +37,7 @@ pub struct Desktop {
     renderer: Renderer,
     path: Option<PathBuf>,
     hotkey: bool,
-    drag: Option<POINT>,
+    drag: Option<Drag>,
     dirty: bool,
     last_frame: Option<Instant>,
     last_tooltip: String,
@@ -142,30 +147,41 @@ impl Desktop {
         }
     }
 
-    pub fn save(&self) {
+    // Save the candidate before switching state or notifying the worker.
+    // A failed write must not silently change a later, unrelated save.
+    pub fn commit(&mut self, next: Store) -> bool {
         if let Some(path) = &self.path
-            && let Err(e) = self.store.save(path)
+            && let Err(e) = next.save(path)
         {
-            shell::warn(&format!(
-                "{}\n{e}",
-                self.store
-                    .active
-                    .tr("설정을 저장할 수 없습니다.", "Could not save settings.")
-            ));
+            if !self.isolated {
+                shell::warn(&format!(
+                    "{}\n{e}",
+                    self.store
+                        .active
+                        .tr("설정을 저장할 수 없습니다.", "Could not save settings.")
+                ));
+            }
+            return false;
         }
+        self.store = next;
+        true
     }
-    pub fn apply(&mut self, settings: Settings) {
-        let next = settings.normalized();
-        if next.source != self.store.active.source {
-            self.playback.sample(Snapshot::default(), Instant::now());
+    pub fn apply(&mut self, mut next: Store) -> bool {
+        next.active = next.active.normalized();
+        let source_changed = next.active.source != self.store.active.source;
+        if !self.commit(next) {
+            self.preview(None);
+            return false;
         }
         if let Some(worker) = &self.worker {
-            worker.configure(&next.source, &self.store.media);
+            if source_changed {
+                self.playback.sample(Snapshot::default(), Instant::now());
+            }
+            worker.configure(&self.store.active.source, &self.store.media);
         }
-        self.store.active = next;
         self.playback.muted = false;
         self.preview(None);
-        self.save();
+        true
     }
     pub fn preview(&mut self, next: Option<Settings>) {
         self.preview = next.map(Settings::normalized);
@@ -288,11 +304,12 @@ impl Desktop {
             } else {
                 idle_ms
             });
+        let drag = self.drag.as_ref().and_then(|d| d.position);
         let pos = game::place(
-            &s.corner,
+            if drag.is_some() { "free" } else { &s.corner },
             s.margin,
-            s.x,
-            s.y,
+            drag.map_or(s.x, |p| p.x),
+            drag.map_or(s.y, |p| p.y),
             frame.width,
             frame.height,
             dpi,
@@ -364,18 +381,21 @@ impl Desktop {
             self.hotkey,
             &names,
             &labels,
-            shell::GameMenu {
+            shell::MenuState {
                 enabled: self.store.game_auto,
                 has_rules: !self.store.game_rules.is_empty(),
                 active: self.profiles.name(),
+                editing: self.preview.is_some(),
             },
         );
         match id {
             shell::CMD_GAME_AUTO => {
-                self.store.game_auto = !self.store.game_auto;
-                self.profiles.invalidate();
-                self.dirty = true;
-                self.save();
+                let mut next = self.store.clone();
+                next.game_auto = !next.game_auto;
+                if self.commit(next) {
+                    self.profiles.invalidate();
+                    self.dirty = true;
+                }
                 return false;
             }
             shell::CMD_SETTINGS => return true,
@@ -415,9 +435,6 @@ impl Desktop {
             }
             id if (shell::CMD_SOURCE..shell::CMD_SOURCE + shell::SOURCES.len()).contains(&id) => {
                 settings.source = shell::SOURCES[id - shell::CMD_SOURCE].into();
-                if let Some(worker) = &self.worker {
-                    worker.set_source(&settings.source);
-                }
             }
             id if id >= shell::CMD_PRESET => {
                 let Some((_, s)) = choices.get(id - shell::CMD_PRESET) else {
@@ -427,7 +444,16 @@ impl Desktop {
             }
             _ => return false,
         }
-        self.apply(settings);
+        let reselect = (shell::CMD_SOURCE..shell::CMD_SOURCE + shell::SOURCES.len()).contains(&id)
+            && settings.source == self.store.active.source;
+        if self.apply(Store {
+            active: settings,
+            ..self.store.clone()
+        }) && reselect
+            && let Some(worker) = &self.worker
+        {
+            worker.set_source(&self.store.active.source);
+        }
         false
     }
     /// Returns true only for commands that need the modeless settings dialog.
@@ -448,30 +474,41 @@ impl Desktop {
             {
                 let rect = self.shell.rect();
                 let pos = shell::cursor();
-                self.drag = Some(POINT {
-                    x: pos.x - rect.left,
-                    y: pos.y - rect.top,
+                self.drag = Some(Drag {
+                    offset: POINT {
+                        x: pos.x - rect.left,
+                        y: pos.y - rect.top,
+                    },
+                    position: None,
                 });
                 unsafe {
                     SetCapture(self.shell.hwnd);
                 }
             }
             WM_MOUSEMOVE if self.drag.is_some() => {
-                let off = self.drag.unwrap();
+                let drag = self.drag.as_mut().unwrap();
                 let pos = shell::cursor();
-                let s = &mut self.store.active;
-                s.x = pos.x - off.x;
-                s.y = pos.y - off.y;
-                s.corner = "free".into();
+                drag.position = Some(POINT {
+                    x: pos.x - drag.offset.x,
+                    y: pos.y - drag.offset.y,
+                });
                 self.dirty = true;
             }
-            WM_LBUTTONUP | WM_CAPTURECHANGED if self.drag.take().is_some() => {
+            WM_LBUTTONUP | WM_CAPTURECHANGED if self.drag.is_some() => {
+                let position = self.drag.take().and_then(|drag| drag.position);
                 if msg == WM_LBUTTONUP {
                     unsafe {
                         ReleaseCapture();
                     }
                 }
-                self.save();
+                if let Some(point) = position {
+                    let mut next = self.store.clone();
+                    next.active.corner = "free".into();
+                    next.active.x = point.x;
+                    next.active.y = point.y;
+                    self.commit(next);
+                    self.dirty = true;
+                }
             }
             _ => {}
         }
@@ -492,6 +529,45 @@ impl Drop for Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_save_rolls_back_preview_source_game_rules_and_drag() {
+        let mut app = Desktop::start(true, true).unwrap().unwrap();
+        let original = app.store.clone();
+        let tmp =
+            std::env::temp_dir().join(format!("music-overlay-invalid-{}", std::process::id()));
+        std::fs::create_dir(&tmp).unwrap();
+        // Rename to an existing directory fails, without changing ACLs.
+        let path = tmp.join("directory.json");
+        std::fs::create_dir(&path).unwrap();
+        app.path = Some(path.clone());
+        let mut next = original.clone();
+        next.active.source = "edge".into();
+        next.active.click_through = true;
+        next.media.sticky = true;
+        next.game_auto = true;
+        next.game_rules.insert("demo.exe".into(), "Gaming".into());
+        app.preview(Some(next.active.clone()));
+        assert!(!app.apply(next));
+        assert!(app.preview.is_none());
+        assert_eq!(app.store, original);
+        assert!(has_media(&app.playback.track));
+        assert_eq!(
+            unsafe { GetWindowLongPtrW(app.shell.hwnd, GWL_EXSTYLE) as u32 } & WS_EX_TRANSPARENT,
+            0
+        );
+        app.drag = Some(Drag {
+            offset: POINT::default(),
+            position: Some(POINT { x: 220, y: 100 }),
+        });
+        app.dispatch(WM_CAPTURECHANGED, 0, 0);
+        assert_eq!(app.store, original);
+        std::fs::remove_dir(&path).unwrap();
+        assert!(app.apply(original.clone()));
+        assert_eq!(Store::load(&path).unwrap(), original);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&tmp).unwrap();
+    }
 
     #[test]
     #[ignore = "Needs a stable, accessible foreground app on an interactive Windows desktop"]
@@ -554,7 +630,10 @@ mod tests {
         assert_ne!(style() & WS_EX_TRANSPARENT, 0);
         app.preview(None);
         assert_eq!(style() & WS_EX_TRANSPARENT, 0);
-        app.apply(gaming);
+        app.apply(Store {
+            active: gaming,
+            ..app.store.clone()
+        });
         app.dispatch(WM_LBUTTONDOWN, 0, 0);
         assert!(app.drag.is_none());
         app.dispatch(WM_HOTKEY, game::HOTKEY_ID as usize, 0);

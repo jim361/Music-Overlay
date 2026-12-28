@@ -390,8 +390,11 @@ impl Store {
         }
         let temp = path.with_extension(format!("{}.tmp", std::process::id()));
         let bytes = serde_json::to_vec_pretty(self)?;
-        fs::write(&temp, bytes)?;
-        fs::rename(temp, path)
+        let result = fs::write(&temp, bytes).and_then(|_| fs::rename(&temp, path));
+        if result.is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+        result
     }
 }
 
