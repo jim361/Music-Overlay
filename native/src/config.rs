@@ -277,7 +277,17 @@ impl Default for MediaPolicy {
 }
 
 impl MediaPolicy {
+    pub const APP_LIMIT: usize = 32;
+
     pub fn app_list(text: &str) -> Vec<String> {
+        let mut result = Self::draft_app_list(text);
+        result.truncate(Self::APP_LIMIT);
+        result
+    }
+
+    /// Keep one extra distinct ID to detect overflow while editing. The
+    /// dialog retains the original text until the user resolves the limit.
+    pub fn draft_app_list(text: &str) -> Vec<String> {
         let mut result = Vec::new();
         for item in text.split([',', ';', '\n']) {
             let item = item.trim().to_ascii_lowercase();
@@ -288,7 +298,7 @@ impl MediaPolicy {
             {
                 result.push(item);
             }
-            if result.len() == 32 {
+            if result.len() > Self::APP_LIMIT {
                 break;
             }
         }

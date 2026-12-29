@@ -305,6 +305,7 @@ pub struct MenuState<'a> {
     pub has_rules: bool,
     pub active: Option<&'a str>,
     pub editing: bool,
+    pub previewing: bool,
 }
 
 impl MenuState<'_> {
@@ -316,7 +317,7 @@ impl MenuState<'_> {
             CMD_CLICK | CMD_LOCK | CMD_RESET | CMD_PRESET.. => {
                 !self.editing && self.active.is_none()
             }
-            CMD_SHOW | CMD_HIDE => self.active != Some("") && !self.editing,
+            CMD_SHOW | CMD_HIDE => self.active != Some("") && !self.previewing,
             _ => true,
         }
     }
@@ -480,6 +481,7 @@ mod tests {
             has_rules: true,
             active: None,
             editing: true,
+            previewing: true,
         };
         for command in [
             CMD_GAME_AUTO,
@@ -501,6 +503,10 @@ mod tests {
         ] {
             assert!(menu.allows(command));
         }
+        assert!(!menu.allows(CMD_SHOW) && !menu.allows(CMD_HIDE));
+        menu.previewing = false;
+        assert!(menu.allows(CMD_SHOW) && menu.allows(CMD_HIDE));
+        assert!(!menu.allows(CMD_SOURCE) && !menu.allows(CMD_GAME_AUTO));
         menu.editing = false;
         assert!(menu.allows(CMD_PRESET) && menu.allows(CMD_GAME_AUTO));
         menu.active = Some("Gaming");

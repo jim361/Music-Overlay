@@ -65,7 +65,7 @@ impl Dialog {
     }
 
     fn text(&self, id: i32) -> String {
-        let mut buf = [0u16; 256];
+        let mut buf = vec![0u16; unsafe { GetWindowTextLengthW(self.item(id)) } as usize + 1];
         let n = unsafe { GetWindowTextW(self.item(id), buf.as_mut_ptr(), buf.len() as i32) };
         String::from_utf16_lossy(&buf[..n as usize])
     }
@@ -108,7 +108,11 @@ impl Dialog {
     }
 
     fn action(&self) -> Action {
-        self.1.try_recv().unwrap()
+        let action = self.1.try_recv().unwrap();
+        if matches!(action, Action::Apply(..)) {
+            panel::finish_apply(self.0, true);
+        }
+        action
     }
 
     fn preview(&self) -> Settings {
@@ -161,6 +165,73 @@ fn close_buttons_return_before_destruction_and_only_commit_once() {
             assert!(matches!(d.action(), Action::Apply(..)));
         }
         d.quiet();
+        d.closed();
+    }
+}
+
+#[test]
+fn preview_tracks_activation_without_changing_the_draft() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Dialog::open(Settings::default(), false);
+    d.click(MEDIA);
+    d.edit(EXCLUDED, "edge");
+    for active in [true, false, true] {
+        unsafe {
+            SendMessageW(d.0, WM_ACTIVATEAPP, active as usize, 0);
+        }
+        assert_eq!(panel::preview_active(d.0), active);
+        assert_eq!(d.text(EXCLUDED), "edge");
+        d.quiet();
+    }
+    d.click(IDCANCEL);
+    d.closed();
+    assert!(!panel::preview_active(d.0));
+}
+
+#[test]
+fn failed_apply_keeps_all_draft_rules_and_can_be_retried_or_cancelled() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    for retry in [true, false] {
+        let d = Dialog::open(Settings::default(), false);
+        d.combo(LANGUAGE, 1);
+        let edit = d.preview();
+        d.click(MEDIA);
+        d.edit(EXCLUDED, "chrome");
+        d.click(STICKY);
+        d.click(GAMES);
+        d.click(GAME_AUTO);
+        d.edit(GAME_EXE, "example.exe");
+        d.click(GAME_SET);
+        d.click(IDOK);
+        let Action::Apply(s, rules) = d.1.try_recv().unwrap() else {
+            panic!("apply")
+        };
+        assert_eq!(s, edit);
+        assert!(rules.game_auto && rules.media.sticky);
+        assert_eq!(rules.game_rules["example.exe"], "Gaming");
+        assert_eq!(rules.media.excluded, ["chrome"]);
+        d.click(IDOK);
+        d.click(IDCANCEL);
+        unsafe {
+            SendMessageW(d.0, WM_CLOSE, 0, 0);
+        }
+        d.quiet();
+        panel::finish_apply(d.0, false);
+        assert_ne!(unsafe { IsWindowVisible(d.0) }, 0);
+        assert_eq!(d.text(GAME_EXE), "example.exe");
+        let mut msg = MSG::default();
+        assert_eq!(
+            unsafe { PeekMessageW(&mut msg, d.0, WM_CLOSE, WM_CLOSE, PM_NOREMOVE) },
+            0
+        );
+        if retry {
+            d.click(IDOK);
+            assert!(
+                matches!(d.action(),Action::Apply(next, state) if next == edit && state == rules)
+            );
+        } else {
+            d.click(IDCANCEL);
+        }
         d.closed();
     }
 }
@@ -429,6 +500,69 @@ fn media_rules_are_global_editable_and_cancelable() {
     d.click(MEDIA);
     d.edit(EXCLUDED, "Spotify");
     d.click(IDCANCEL);
+    d.closed();
+}
+
+#[test]
+fn full_media_list_keeps_its_last_app_and_the_opposite_list() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    for (full, other, add) in [
+        (EXCLUDED, PRIORITY, EXCLUDE_APP),
+        (PRIORITY, EXCLUDED, PREFER_APP),
+    ] {
+        let d = Dialog::open(Settings::default(), false);
+        d.click(MEDIA);
+        let apps = (1..=32)
+            .map(|i| format!("demo{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        d.edit(full, &apps);
+        d.edit(other, "chrome");
+        d.combo(APP_LIST, 1);
+        assert!(!d.enabled(add));
+        assert!(d.text(MEDIA_NOTE).contains("가득"));
+        d.command(add, BN_CLICKED);
+        assert_eq!(d.text(full), apps);
+        assert_eq!(d.text(other), "chrome");
+        d.edit(full, &apps.replace("demo32", "edge"));
+        d.combo(APP_LIST, 2);
+        assert!(d.enabled(add));
+        d.click(add);
+        assert_eq!(
+            d.text(full),
+            format!("edge, {}", apps.trim_end_matches(", demo32"))
+        );
+        d.click(IDCANCEL);
+        d.closed();
+    }
+}
+
+#[test]
+fn pasted_overflow_survives_refresh_and_blocks_apply_until_corrected() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Dialog::open(Settings::default(), false);
+    let too_many = (1..=35)
+        .map(|i| format!("Demo{i}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    d.click(MEDIA);
+    d.edit(EXCLUDED, &too_many);
+    assert!(!d.enabled(PREFER_APP) && !d.enabled(EXCLUDE_APP));
+    d.click(GENERAL);
+    d.combo(LANGUAGE, 1);
+    d.preview();
+    d.click(IDOK);
+    d.quiet();
+    assert_eq!(unsafe { GetFocus() }, d.item(EXCLUDED));
+    assert!(d.text(MEDIA_NOTE).contains("32"));
+    assert_eq!(d.text(EXCLUDED), too_many);
+    d.edit(EXCLUDED, "Chrome, Chrome, Edge");
+    assert!(d.enabled(EXCLUDE_APP));
+    d.click(IDOK);
+    let Action::Apply(_, rules) = d.action() else {
+        panic!("apply")
+    };
+    assert_eq!(rules.media.excluded, ["chrome", "edge"]);
     d.closed();
 }
 

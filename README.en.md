@@ -26,7 +26,9 @@ While a rule is active, dragging and manual preset and position changes are lock
 
 ## Choosing a session
 
-In **Settings → Media**, set app priority and exclusions for Auto. You can keep the selected session while paused. Use **Pin session** in the tray to follow a specific session. The dot marks the selected session and a check marks a pin. Choose **Follow source** to release it. Pins expire when the session or overlay closes. A temporary playback status error on the pinned session pauses updates until recovery. Browser tabs sharing a single Windows session cannot be selected separately.
+In **Settings → Media**, set app priority and exclusions for Auto. Each list holds 32 distinct apps. Remove an entry before adding to a full list. If you paste too many entries, **OK** takes you to the list to correct it.
+
+You can keep the selected session while paused. Use **Pin session** in the tray to follow a specific session. The dot marks the selected session and a check marks a pin. Choose **Follow source** to release it. Pins expire when the session or overlay closes. A temporary playback status error on the pinned session pauses updates until recovery. Browser tabs sharing a single Windows session cannot be selected separately.
 
 ## Controls
 
@@ -46,9 +48,9 @@ Enable **Show shadow** to set a color, opacity (0–100%) and offset (1–6 px d
 
 Settings previews your changes on the overlay, using sample text when no track is available. Under **General**, choose **Display mode → On track change** to enable **Show for** (1–60 seconds). You can hide the card while idle, select a corner and margin, or use free placement. Adjust the text width, opacity, font, text alignment, colors and visible elements. Try the automatic accent, scrolling titles or track transition. Leave only the cover checked for an artwork-only card.
 
-During preview, close Settings before using the hotkey or changing the source, preset, game switching or position from the tray. A manually hidden card stays hidden after you apply changes.
+Minimize Settings or switch to another app to resume saved game rules and the visibility hotkey. Return to Settings to preview your draft again. While Settings is open, changes to the source, preset, game switching and position in the tray stay locked. A manually hidden card stays hidden after you apply changes.
 
-Save a named preset to reuse a layout. Built-in presets keep the language and source you just selected. Choosing a saved preset manually also restores its saved language and source. OK applies changes. Cancel, Escape and closing the window discard the preview. Saving, replacing or deleting a preset and toggling Windows startup take effect immediately.
+Save a named preset to reuse a layout. Built-in presets keep the language and source you just selected. Choosing a saved preset manually also restores its saved language and source. OK applies changes. If a write fails, the window keeps your draft. Check disk space and folder permissions, then choose OK again. Cancel, Escape and closing the window discard the preview. Saving, replacing or deleting a preset and toggling Windows startup take effect immediately.
 
 Settings live in `%LOCALAPPDATA%\Music Skin Overlay\native.json`. The first run imports compatible values from the old `settings.json` without changing that file. Portable and installed copies share the same profile.
 

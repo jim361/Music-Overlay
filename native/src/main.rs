@@ -65,7 +65,7 @@ fn actions(app: &mut Desktop, panel: &mut HWND, rx: &mpsc::Receiver<Action>) {
                 next.game_auto = rules.game_auto;
                 next.game_rules = rules.game_rules;
                 next.normalize_rules();
-                app.apply(next);
+                panel::finish_apply(*panel, app.apply(next));
             }
             Action::SavePreset(name, s) => {
                 let mut next = app.store.clone();
@@ -134,6 +134,9 @@ fn run(args: &[String], probe: bool) -> io::Result<()> {
             }
         }
         actions(&mut app, &mut panel, &rx);
+        if !panel.is_null() {
+            app.set_preview_active(panel::preview_active(panel));
+        }
         for (id, wp, lp) in shell::drain() {
             if app.dispatch(id, wp, lp) {
                 open_settings(&mut app, &mut panel, &tx);

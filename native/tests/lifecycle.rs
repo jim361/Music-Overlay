@@ -176,6 +176,9 @@ fn packaged_preview_cancel_apply_and_restart() {
     let initial = width(card);
     assert!(initial >= 300);
     let select_minimal = |dlg| {
+        // A test process cannot depend on foreground activation privileges.
+        // Deliver the notification only to the child's editor.
+        unsafe { SendMessageW(dlg, WM_ACTIVATEAPP, 1, 0) };
         // Change the draft first. Built-ins must not restore the language and
         // media source captured when the window was opened.
         for (id, index) in [(20, 1), (21, 3)] {
@@ -230,6 +233,20 @@ fn packaged_preview_cancel_apply_and_restart() {
     };
     select_minimal(dlg);
     wait_for(|| width(card) < initial);
+    // Switching away from the editor temporarily restores the saved card.
+    // Only manipulate this test child's window, never send global keystrokes.
+    let draft_width = width(card);
+    unsafe { ShowWindow(dlg, SW_MINIMIZE) };
+    wait_for(|| unsafe { IsIconic(dlg) != 0 && width(card) == initial });
+    post(card, WM_HOTKEY, 0x4d4f);
+    wait_for(|| unsafe { IsWindowVisible(card) == 0 });
+    post(card, WM_HOTKEY, 0x4d4f);
+    wait_for(|| unsafe { IsWindowVisible(card) != 0 });
+    post(card, WM_APP + 2, 0);
+    wait_for(|| unsafe { IsIconic(dlg) == 0 });
+    post(dlg, WM_ACTIVATEAPP, 1);
+    wait_for(|| unsafe { IsIconic(dlg) == 0 && width(card) == draft_width });
+    assert!(!path.exists());
     customize(dlg);
     post(dlg, WM_COMMAND, IDCANCEL as usize);
     wait_for(|| width(card) == initial && unsafe { IsWindow(dlg) == 0 });

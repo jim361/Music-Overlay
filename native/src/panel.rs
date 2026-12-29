@@ -29,7 +29,7 @@ use windows_sys::{
     core::{PCWSTR, w},
 };
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Rules {
     pub media: MediaPolicy,
     pub game_auto: bool,
@@ -113,6 +113,7 @@ pub(super) mod id {
     pub const GAME_SET: i32 = 91;
     pub const GAME_DELETE: i32 = 92;
     pub const GAME_LIST: i32 = 93;
+    pub const MEDIA_NOTE: i32 = 94;
     pub const SWATCH: i32 = 100; // + color edit ID
     pub const PICK: i32 = 200; // + color edit ID
     pub const SPIN: i32 = 300; // + numeric edit ID
@@ -615,13 +616,7 @@ impl Ui {
                 "Keep the selected session when paused",
             ),
         )?;
-        self.label(
-            [24, 135, 260, 13],
-            (
-                "일반 → 미디어 소스가 자동일 때 적용됩니다.",
-                "Applies when General → Media source is Automatic.",
-            ),
-        )?;
+        self.add(MEDIA_NOTE, w!("STATIC"), 0, [24, 135, 260, 13], EMPTY)?;
         self.label(
             [12, 159, 284, 13],
             (
@@ -935,16 +930,36 @@ struct PresetUndo {
     removed_rules: Vec<(String, String)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DialogState {
+    Editing,
+    Applying,
+    Closing,
+}
+
 struct Panel {
     ui: Ui,
     send: Sender<Action>,
     draft: RefCell<Draft>,
     swatches: Cell<[u32; 6]>,
-    closing: Cell<bool>,
+    state: Cell<DialogState>,
+    app_active: Cell<bool>,
     closed: Cell<bool>,
 }
 
 impl Panel {
+    fn defer_close(&self) {
+        // BM_CLICK can still be processing the button. Only destroy it
+        // after control has returned to the UI message loop.
+        self.state.set(
+            if unsafe { PostMessageW(self.ui.hwnd, WM_CLOSE, 0, 0) } != 0 {
+                DialogState::Closing
+            } else {
+                DialogState::Editing
+            },
+        );
+    }
+
     fn emit(&self, action: Action) {
         if !self.closed.get() {
             let _ = self.send.send(action);
@@ -954,7 +969,7 @@ impl Panel {
     fn refresh(&self, d: &Draft) {
         let ui = &self.ui;
         let s = &d.settings;
-        self.show_media(&d.rules.media);
+        self.show_media(d);
         self.show_games(d, None);
         let title = s.tr("Music Overlay 설정", "Music Overlay Settings");
         unsafe {
@@ -1111,10 +1126,52 @@ impl Panel {
         }
     }
 
-    fn show_media(&self, media: &MediaPolicy) {
-        self.ui.set(PRIORITY, &media.priority.join(", "));
-        self.ui.set(EXCLUDED, &media.excluded.join(", "));
+    fn show_media(&self, d: &Draft) {
+        let media = &d.rules.media;
+        for (id, list) in [(PRIORITY, &media.priority), (EXCLUDED, &media.excluded)] {
+            // Never replace an over-limit edit with the bounded parse result.
+            if list.len() <= MediaPolicy::APP_LIMIT {
+                self.ui.set(id, &list.join(", "));
+            }
+        }
         self.ui.check(STICKY, media.sticky);
+        self.media_controls(d);
+    }
+
+    fn media_controls(&self, d: &Draft) {
+        let media = &d.rules.media;
+        let selected = self.ui.msg(APP_LIST, CB_GETCURSEL, 0, 0) as usize;
+        let invalid = media_overflow(media).is_some();
+        let mut full = false;
+        for (id, list) in [
+            (PREFER_APP, &media.priority),
+            (EXCLUDE_APP, &media.excluded),
+        ] {
+            full |= list.len() >= MediaPolicy::APP_LIMIT;
+            let fits = self
+                .ui
+                .apps
+                .get(selected)
+                .is_some_and(|app| list.len() < MediaPolicy::APP_LIMIT || list.contains(app));
+            self.ui.enable(id, !invalid && fits);
+        }
+        let note = if invalid {
+            (
+                "목록마다 앱을 32개 이하로 줄여 주세요.",
+                "Reduce each list to 32 apps or fewer to save.",
+            )
+        } else if full {
+            (
+                "목록이 가득 찼습니다. 앱을 빼고 추가하세요.",
+                "List full (32 apps). Remove an app before adding another.",
+            )
+        } else {
+            (
+                "일반 → 미디어 소스가 자동일 때 적용됩니다.",
+                "Applies when General → Media source is Automatic.",
+            )
+        };
+        self.ui.set(MEDIA_NOTE, d.settings.tr(note.0, note.1));
     }
 
     fn preset_buttons(&self, d: &Draft) {
@@ -1222,30 +1279,47 @@ impl Panel {
     fn command(&self, id: i32, code: u32, d: &mut Draft) {
         let ui = &self.ui;
         match (id, code) {
-            (IDOK | IDCANCEL, BN_CLICKED) => {
-                // The button may still be processing BM_CLICK. Destroying its
-                // parent synchronously can invalidate the active USER32 control.
-                // Close on the next message turn, after the button has returned.
-                if unsafe { PostMessageW(ui.hwnd, WM_CLOSE, 0, 0) } == 0 {
+            (IDOK, BN_CLICKED) => {
+                if let Some(field) = media_overflow(&d.rules.media) {
+                    ui.show_page(MEDIA);
+                    unsafe {
+                        SendMessageW(ui.hwnd, WM_NEXTDLGCTL, ui.item(field) as usize, 1);
+                    }
                     return;
                 }
-                self.closing.set(true);
-                if id == IDOK {
-                    self.emit(Action::Apply(
-                        d.settings.clone(),
-                        Box::new(std::mem::take(&mut d.rules)),
-                    ));
-                }
+                // Do not tear down the dialog or move out its draft until the
+                // UI thread has reported that the save actually succeeded.
+                self.state.set(DialogState::Applying);
+                self.emit(Action::Apply(d.settings.clone(), Box::new(d.rules.clone())));
             }
+            (IDCANCEL, BN_CLICKED) => self.defer_close(),
             (GENERAL..=LAST_PAGE, BN_CLICKED) => ui.show_page(id),
             (GAME_AUTO..=GAME_LIST, _) => self.game_command(id, code, d),
             (STICKY, BN_CLICKED) => d.rules.media.sticky = ui.checked(STICKY),
-            (PRIORITY, EN_CHANGE) => d.rules.media.priority = MediaPolicy::app_list(&ui.text(id)),
-            (EXCLUDED, EN_CHANGE) => d.rules.media.excluded = MediaPolicy::app_list(&ui.text(id)),
+            (PRIORITY | EXCLUDED, EN_CHANGE) => {
+                let list = MediaPolicy::draft_app_list(&ui.text(id));
+                if id == PRIORITY {
+                    d.rules.media.priority = list;
+                } else {
+                    d.rules.media.excluded = list;
+                }
+                self.media_controls(d);
+            }
+            (APP_LIST, CBN_SELCHANGE) => self.media_controls(d),
             (PREFER_APP | EXCLUDE_APP, BN_CLICKED) => {
                 let index = ui.msg(APP_LIST, CB_GETCURSEL, 0, 0) as usize;
                 if let Some(app) = ui.apps.get(index) {
                     let m = &mut d.rules.media;
+                    let target = if id == PREFER_APP {
+                        &m.priority
+                    } else {
+                        &m.excluded
+                    };
+                    if media_overflow(m).is_some()
+                        || (target.len() >= MediaPolicy::APP_LIMIT && !target.contains(app))
+                    {
+                        return;
+                    }
                     m.priority.retain(|v| v != app);
                     m.excluded.retain(|v| v != app);
                     let list = if id == PREFER_APP {
@@ -1254,8 +1328,7 @@ impl Panel {
                         &mut m.excluded
                     };
                     list.insert(0, app.clone());
-                    list.truncate(32);
-                    self.show_media(m);
+                    self.show_media(d);
                 }
             }
             (STARTUP, BN_CLICKED) => self.emit(Action::Startup(ui.checked(id))),
@@ -1426,6 +1499,30 @@ fn find_panel(hwnd: HWND) -> Option<Rc<Panel>> {
     PANELS.with(|map| map.borrow().get(&hwnd).cloned())
 }
 
+/// Owned color and file pickers can take focus without leaving the app.
+pub fn preview_active(hwnd: HWND) -> bool {
+    find_panel(hwnd).is_some_and(|p| p.app_active.get() && unsafe { IsIconic(hwnd) == 0 })
+}
+
+fn media_overflow(media: &MediaPolicy) -> Option<i32> {
+    [(PRIORITY, &media.priority), (EXCLUDED, &media.excluded)]
+        .into_iter()
+        .find_map(|(id, list)| (list.len() > MediaPolicy::APP_LIMIT).then_some(id))
+}
+
+/// Called once for each Apply after the host has tried to persist the draft.
+pub fn finish_apply(hwnd: HWND, saved: bool) {
+    if let Some(panel) = find_panel(hwnd)
+        && panel.state.get() == DialogState::Applying
+    {
+        if saved {
+            panel.defer_close();
+        } else {
+            panel.state.set(DialogState::Editing);
+        }
+    }
+}
+
 /// Reflect the actual Windows startup setting without sending another action.
 pub fn sync_startup(hwnd: HWND, enabled: bool) {
     if let Some(panel) = find_panel(hwnd) {
@@ -1479,7 +1576,12 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
     }
     if !matches!(
         msg,
-        WM_CLOSE | WM_COMMAND | WM_CTLCOLORSTATIC | WM_CTLCOLORDLG | WM_CTLCOLORBTN
+        WM_ACTIVATEAPP
+            | WM_CLOSE
+            | WM_COMMAND
+            | WM_CTLCOLORSTATIC
+            | WM_CTLCOLORDLG
+            | WM_CTLCOLORBTN
     ) {
         return 0;
     }
@@ -1487,6 +1589,11 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         return 0;
     };
     match msg {
+        WM_ACTIVATEAPP => {
+            panel.app_active.set(w != 0);
+            0
+        }
+        WM_CLOSE if panel.state.get() == DialogState::Applying => 1,
         WM_CLOSE => {
             unsafe {
                 DestroyWindow(hwnd);
@@ -1510,7 +1617,7 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                     }
                 }
             }
-            if !panel.closing.get()
+            if panel.state.get() == DialogState::Editing
                 && let Ok(mut d) = panel.draft.try_borrow_mut()
             {
                 panel.command(id, code, &mut d);
@@ -1595,7 +1702,8 @@ pub fn open(
         ui,
         send,
         swatches: Cell::new(colors(&settings)),
-        closing: Cell::new(false),
+        state: Cell::new(DialogState::Editing),
+        app_active: Cell::new(false),
         closed: Cell::new(false),
         draft: RefCell::new(Draft {
             settings,
@@ -1621,6 +1729,10 @@ pub fn open(
         SendMessageW(hwnd, DM_SETDEFID, IDOK as usize, 0);
         ShowWindow(hwnd, SW_SHOW);
         SendMessageW(hwnd, WM_NEXTDLGCTL, GetDlgItem(hwnd, GENERAL) as usize, 1);
+        // Opening from our own tray menu may not change the active app.
+        if let Some(panel) = find_panel(hwnd) {
+            panel.app_active.set(GetForegroundWindow() == hwnd);
+        }
     }
     Ok(hwnd)
 }

@@ -352,6 +352,30 @@ fn cover_identity_ignores_timeline_but_detects_another_track() {
 }
 
 #[test]
+fn scan_starting_playback_checks_the_paused_track_before_announcing_it() {
+    let now = Instant::now();
+    let mut paused = fake_track("A");
+    paused.art = Some(Arc::new(image::RgbaImage::new(2, 2)));
+    let mut retry = ArtRetry::default();
+    retry.record(now, true);
+
+    let plan = ReadPlan::new(SCAN, false, &paused, true, &retry, now);
+    assert_eq!(plan, ReadPlan::Metadata);
+    let mut playing = paused.clone();
+    playing.playing = true;
+    assert!(!plan.prepare_cover(&paused, &mut playing, &mut retry));
+    assert_eq!(playing.art, paused.art);
+    assert_eq!(
+        ReadPlan::new(SCAN, false, &playing, true, &retry, now),
+        ReadPlan::Timeline
+    );
+
+    playing.title = "B".into();
+    assert!(plan.prepare_cover(&paused, &mut playing, &mut retry));
+    assert!(playing.art.is_none());
+}
+
+#[test]
 fn growing_stream_keeps_its_cover_and_backoff_but_a_new_track_clears_both() {
     let mut track = fake_track("Live");
     let image = Arc::new(image::RgbaImage::new(2, 2));
@@ -364,7 +388,7 @@ fn growing_stream_keeps_its_cover_and_backoff_but_a_new_track_clears_both() {
         let mut next = track.clone();
         next.duration += 1.0;
         next.position += 1.0;
-        let plan = ReadPlan::new(CLOCK, second % 3 == 0, false);
+        let plan = ReadPlan::new(CLOCK, second % 3 == 0, &track, false, &retry, now);
         if second % 3 == 0 {
             assert_eq!(plan, ReadPlan::Metadata);
             assert!(!plan.prepare_cover(&track, &mut next, &mut retry));
@@ -380,8 +404,6 @@ fn growing_stream_keeps_its_cover_and_backoff_but_a_new_track_clears_both() {
     assert!(ReadPlan::Metadata.prepare_cover(&track, &mut changed, &mut retry));
     assert!(changed.art.is_none());
     assert_eq!((retry.at, retry.attempt), (None, 0));
-    assert_eq!(ReadPlan::new(0, false, true), ReadPlan::Cover);
-    assert_eq!(ReadPlan::new(MANUAL, false, false), ReadPlan::Cover);
 }
 
 #[test]
@@ -473,7 +495,7 @@ fn scan_storm_keeps_periodic_metadata_and_picks_up_a_silent_track_change() {
         let now = start + Duration::from_millis(tick * 100);
         let periodic = now >= deadline;
         deadline = next_scan(deadline, now, periodic, false);
-        let plan = ReadPlan::new(SCAN, periodic, retry.due(SCAN, now));
+        let plan = ReadPlan::new(SCAN, periodic, &track, false, &retry, now);
         if plan == ReadPlan::Timeline {
             continue;
         }
@@ -511,8 +533,8 @@ fn scan_storm_cannot_cancel_same_title_cover_or_starve_publication() {
     shared.signal(MEDIA);
     shared.signal(SCAN);
     let request = shared.next(Instant::now()).unwrap();
-    let plan = ReadPlan::new(request.events, false, false);
     let mut retry = ArtRetry::default();
+    let plan = ReadPlan::new(request.events, false, &old, false, &retry, Instant::now());
     for _ in 0..100 {
         shared.signal(SCAN);
         assert!(shared.pause(&request, Duration::ZERO, REPLACE_READ));
@@ -540,15 +562,93 @@ fn scan_only_cover_recheck_is_bounded_and_does_not_override_retry_or_clock() {
     let mut retry = ArtRetry::default();
     retry.record(start, true);
     let due = start + COVER_RECHECK;
-    assert!(!retry.due(SCAN, due - Duration::from_millis(1)));
-    assert!(!retry.due(CLOCK, due));
-    assert!(!retry.due(0, due));
-    assert!(retry.due(SCAN, due));
+    assert!(!retry.due(SCAN, false, due - Duration::from_millis(1)));
+    assert!(!retry.due(CLOCK, false, due));
+    assert!(!retry.due(0, false, due));
+    assert!(retry.due(SCAN, false, due));
     retry.record(due, false);
-    assert!(!retry.due(SCAN, due));
-    assert!(retry.due(0, retry.at.unwrap()));
+    assert!(!retry.due(SCAN, true, due));
+    assert!(retry.due(0, false, retry.at.unwrap()));
     retry.record(due + TICK, true);
-    assert!(!retry.due(SCAN, due + TICK));
+    assert!(!retry.due(SCAN, false, due + TICK));
+}
+
+#[test]
+fn timeline_only_provider_rechecks_the_same_cover_on_bounded_periodic_polls() {
+    let start = Instant::now();
+    let mut track = fake_track("Live");
+    track.playing = true;
+    track.art = Some(Arc::new(image::RgbaImage::new(2, 2)));
+    let mut retry = ArtRetry::default();
+    retry.record(start, true);
+    let mut reads = Vec::new();
+    let mut deadline = start + RESCAN;
+    for second in 1..=120 {
+        let now = start + Duration::from_secs(second);
+        let periodic = now >= deadline;
+        if periodic {
+            deadline = next_scan(deadline, now, true, false);
+        }
+        let plan = ReadPlan::new(CLOCK, periodic, &track, true, &retry, now);
+        assert_eq!(plan == ReadPlan::Timeline, !periodic);
+        let mut next = track.clone();
+        next.position += 1.0;
+        next.duration += 1.0;
+        if periodic && plan.prepare_cover(&track, &mut next, &mut retry) {
+            reads.push(second);
+            retry.record(now, true);
+        }
+        track = next;
+    }
+    assert_eq!(reads, [30, 60, 90, 120]);
+}
+
+#[test]
+fn corrupt_cover_media_burst_respects_backoff_but_manual_and_new_tracks_bypass_it() {
+    let start = Instant::now();
+    let mut track = fake_track("A");
+    let good = Arc::new(image::RgbaImage::new(2, 2));
+    track.art = Some(good.clone());
+    let mut retry = ArtRetry::default();
+    retry.record(start, true);
+    let mut reads = Vec::new();
+    for tick in 0..50 {
+        let now = start + Duration::from_millis(tick * 100);
+        let plan = ReadPlan::new(MEDIA, tick == 30, &track, false, &retry, now);
+        assert_ne!(plan, ReadPlan::Timeline);
+        let mut next = track.clone();
+        if plan.prepare_cover(&track, &mut next, &mut retry) {
+            reads.push(tick);
+            retry.accept(&mut next.art, Some(b"invalid"), now);
+        }
+        assert!(Arc::ptr_eq(next.art.as_ref().unwrap(), &good));
+        track = next;
+    }
+    assert_eq!(reads, [0, 4, 14, 44]);
+
+    let now = start + Duration::from_secs(5);
+    for events in [MANUAL, MANUAL | MEDIA] {
+        assert_eq!(
+            ReadPlan::new(events, false, &track, false, &retry, now),
+            ReadPlan::Cover
+        );
+    }
+    assert_eq!(
+        ReadPlan::new(0, false, &track, false, &retry, retry.at.unwrap()),
+        ReadPlan::Cover
+    );
+    let plan = ReadPlan::new(MEDIA, false, &track, false, &retry, now);
+    assert_eq!(plan, ReadPlan::Metadata);
+    let mut next = track.clone();
+    next.artist = "New artist".into();
+    assert!(plan.prepare_cover(&track, &mut next, &mut retry));
+    assert!(next.art.is_none());
+    assert_eq!((retry.at, retry.attempt), (None, 0));
+    retry.record(now, true);
+    assert_eq!(
+        ReadPlan::new(MEDIA, false, &next, false, &retry, now),
+        ReadPlan::Cover
+    );
 }
 
 #[test]

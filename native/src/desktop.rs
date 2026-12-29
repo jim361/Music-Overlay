@@ -29,6 +29,7 @@ pub struct Desktop {
     pub shell: Shell,
     pub store: Store,
     pub preview: Option<Settings>,
+    preview_paused: bool,
     pub isolated: bool,
     pub running: bool,
     worker: Option<MediaWorker>,
@@ -122,6 +123,7 @@ impl Desktop {
             isolated,
             dirty: true,
             preview: None,
+            preview_paused: false,
             last_frame: None,
             last_tooltip: String::new(),
             last_alpha: 0,
@@ -137,6 +139,7 @@ impl Desktop {
         let through = self
             .preview
             .as_ref()
+            .filter(|_| !self.preview_paused)
             .or_else(|| self.profiles.overlay())
             .unwrap_or(&self.store.active)
             .click_through;
@@ -170,7 +173,6 @@ impl Desktop {
         next.active = next.active.normalized();
         let source_changed = next.active.source != self.store.active.source;
         if !self.commit(next) {
-            self.preview(None);
             return false;
         }
         if let Some(worker) = &self.worker {
@@ -185,11 +187,25 @@ impl Desktop {
     pub fn preview(&mut self, next: Option<Settings>) {
         self.preview = next.map(Settings::normalized);
         if self.preview.is_none() {
+            self.preview_paused = false;
             self.profiles.invalidate();
         }
         self.input();
         self.dirty = true;
     }
+    pub fn set_preview_active(&mut self, active: bool) {
+        let paused = !active;
+        if self.preview.is_none() || self.preview_paused == paused {
+            return;
+        }
+        self.preview_paused = paused;
+        if !active {
+            self.profiles.invalidate();
+        }
+        self.input();
+        self.dirty = true;
+    }
+
     fn tooltip(&mut self, now: Instant, force: bool) {
         if self.isolated {
             return;
@@ -235,7 +251,8 @@ impl Desktop {
         }
         let watching = self.store.game_auto && !self.store.game_rules.is_empty();
         let idle_ms = if watching { 600 } else { 1000 };
-        if self.preview.is_none()
+        let preview = self.preview.as_ref().filter(|_| !self.preview_paused);
+        if preview.is_none()
             && self.drag.is_none()
             && let Some(change) = self.profiles.poll(&self.store, now)
         {
@@ -246,12 +263,10 @@ impl Desktop {
             }
             self.dirty = true;
         }
-        let s = self
-            .preview
-            .as_ref()
+        let s = preview
             .or_else(|| self.profiles.overlay())
             .unwrap_or(&self.store.active);
-        if self.preview.is_none() && (self.profiles.hidden() || !self.playback.visible(s, now)) {
+        if preview.is_none() && (self.profiles.hidden() || !self.playback.visible(s, now)) {
             self.shell.show(false);
             self.shell.schedule(idle_ms);
             self.dirty = false;
@@ -259,14 +274,14 @@ impl Desktop {
             return Ok(());
         }
         let fallback;
-        let (t, position) = if self.preview.is_some() && !has_media(&self.playback.track) {
+        let (t, position) = if preview.is_some() && !has_media(&self.playback.track) {
             fallback = demo();
             (&fallback, fallback.position)
         } else {
             (&self.playback.track, self.playback.position(now))
         };
         let elapsed = self.playback.elapsed(now);
-        let alpha = if s.animate && has_media(t) && self.preview.is_none() {
+        let alpha = if s.animate && has_media(t) && preview.is_none() {
             ((elapsed.min(180) * 215 / 180) + 40) as u8
         } else {
             255
@@ -326,7 +341,7 @@ impl Desktop {
         Ok(())
     }
     fn toggle(&mut self) {
-        if self.profiles.hidden() || self.preview.is_some() {
+        if self.profiles.hidden() || (self.preview.is_some() && !self.preview_paused) {
             return;
         }
         let s = self.profiles.overlay().unwrap_or(&self.store.active);
@@ -389,6 +404,7 @@ impl Desktop {
                 has_rules: !self.store.game_rules.is_empty(),
                 active: self.profiles.name(),
                 editing: self.preview.is_some(),
+                previewing: self.preview.is_some() && !self.preview_paused,
             },
         );
         match id {
@@ -536,7 +552,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn failed_save_rolls_back_preview_source_game_rules_and_drag() {
+    fn settings_host_retries_real_write_before_deferred_close() {
+        use crate::panel::{self, id::*};
+        let mut app = Desktop::start(true, true).unwrap().unwrap();
+        let tmp = std::env::temp_dir().join(format!("music-overlay-retry-{}", std::process::id()));
+        let path = tmp.join("native.json");
+        std::fs::create_dir(&tmp).unwrap();
+        // A directory in place of a file forces a failed rename, even as admin.
+        std::fs::create_dir(&path).unwrap();
+        app.path = Some(path.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut dialog = panel::open(&app.store, vec![], false, tx).unwrap();
+        app.preview(Some(app.store.active.clone()));
+        let click = |hwnd, id| unsafe {
+            SendDlgItemMessageW(hwnd, id, BM_CLICK, 0, 0);
+        };
+        click(dialog, MEDIA);
+        click(dialog, STICKY);
+        click(dialog, IDOK);
+        crate::actions(&mut app, &mut dialog, &rx);
+        assert!(!app.store.media.sticky);
+        assert!(app.preview.is_some() && unsafe { IsWindowVisible(dialog) } != 0);
+        let mut msg = MSG::default();
+        assert_eq!(
+            unsafe { PeekMessageW(&mut msg, dialog, WM_CLOSE, WM_CLOSE, PM_NOREMOVE) },
+            0
+        );
+        std::fs::remove_dir(&path).unwrap();
+        click(dialog, IDOK);
+        crate::actions(&mut app, &mut dialog, &rx);
+        assert!(Store::load(&path).unwrap().media.sticky);
+        unsafe {
+            assert_ne!(
+                PeekMessageW(&mut msg, dialog, WM_CLOSE, WM_CLOSE, PM_REMOVE),
+                0
+            );
+            DispatchMessageW(&msg);
+        }
+        crate::actions(&mut app, &mut dialog, &rx);
+        assert!(dialog.is_null() && app.preview.is_none());
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&tmp).unwrap();
+    }
+
+    #[test]
+    fn failed_save_retains_preview_and_rolls_back_source_game_rules_and_drag() {
         let mut app = Desktop::start(true, true).unwrap().unwrap();
         let original = app.store.clone();
         let tmp =
@@ -553,10 +613,11 @@ mod tests {
         next.game_auto = true;
         next.game_rules.insert("demo.exe".into(), "Gaming".into());
         app.preview(Some(next.active.clone()));
-        assert!(!app.apply(next));
-        assert!(app.preview.is_none());
+        assert!(!app.apply(next.clone()));
+        assert_eq!(app.preview.as_ref(), Some(&next.active));
         assert_eq!(app.store, original);
         assert!(has_media(&app.playback.track));
+        app.preview(None);
         assert_eq!(
             unsafe { GetWindowLongPtrW(app.shell.hwnd, GWL_EXSTYLE) as u32 } & WS_EX_TRANSPARENT,
             0
@@ -568,10 +629,38 @@ mod tests {
         app.dispatch(WM_CAPTURECHANGED, 0, 0);
         assert_eq!(app.store, original);
         std::fs::remove_dir(&path).unwrap();
-        assert!(app.apply(original.clone()));
-        assert_eq!(Store::load(&path).unwrap(), original);
+        assert!(app.apply(next.clone()));
+        assert_eq!(Store::load(&path).unwrap(), next);
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(&tmp).unwrap();
+    }
+
+    #[test]
+    fn inactive_editor_restores_input_and_hotkey_without_discarding_the_draft() {
+        let mut app = Desktop::start(true, true).unwrap().unwrap();
+        let original = app.store.clone();
+        let draft = original.active.preset("Gaming");
+        let hwnd = app.shell.hwnd;
+        let through =
+            || unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TRANSPARENT != 0 };
+        app.preview(Some(draft.clone()));
+        assert!(through());
+        app.set_preview_active(false);
+        app.tick().unwrap();
+        assert!(!through());
+        app.dispatch(WM_LBUTTONDOWN, 0, 0);
+        assert!(app.drag.is_none());
+        app.dispatch(WM_HOTKEY, game::HOTKEY_ID as usize, 0);
+        app.tick().unwrap();
+        assert!(app.playback.muted && app.last_frame.is_none());
+        app.set_preview_active(true);
+        app.tick().unwrap();
+        assert!(through() && app.last_frame.is_some());
+        assert_eq!(app.preview, Some(draft));
+        app.preview(None);
+        app.tick().unwrap();
+        assert!(app.last_frame.is_none() && !through());
+        assert_eq!(app.store, original);
     }
 
     #[test]
@@ -608,6 +697,8 @@ mod tests {
         assert!(!through());
         app.store.game_auto = true;
         app.store.game_rules.insert(exe.clone(), "Gaming".into());
+        app.preview(Some(base.clone()));
+        app.set_preview_active(false);
         app.tick().unwrap();
         assert!(through() && app.last_frame.is_some());
         app.dispatch(WM_LBUTTONDOWN, 0, 0);
@@ -615,6 +706,13 @@ mod tests {
         app.store.game_rules.insert(exe, String::new());
         app.tick().unwrap();
         assert!(app.profiles.hidden() && app.last_frame.is_none());
+        app.set_preview_active(true);
+        app.tick().unwrap();
+        assert!(app.last_frame.is_some() && !through());
+        app.set_preview_active(false);
+        app.tick().unwrap();
+        assert!(app.profiles.hidden() && app.last_frame.is_none());
+        app.preview(None);
         app.store.game_auto = false;
         app.tick().unwrap();
         assert!(!through() && app.last_frame.is_some());

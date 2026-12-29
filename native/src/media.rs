@@ -941,8 +941,14 @@ impl Monitor {
         let selected_id = self.selected.as_ref().map(|s| s.choice.id);
         if let Some(selected) = &mut self.selected {
             let now = Instant::now();
-            let retry = selected.retry.due(request.events, now);
-            let plan = ReadPlan::new(request.events, periodic || previous != selected_id, retry);
+            let plan = ReadPlan::new(
+                request.events,
+                periodic || previous != selected_id,
+                &selected.sample.snapshot,
+                selected.choice.playing,
+                &selected.retry,
+                now,
+            );
             // A rescan of unrelated players need not wake the UI or reset
             // the selected session's one-second timeline deadline.
             if plan != ReadPlan::Timeline
@@ -1008,10 +1014,21 @@ enum ReadPlan {
 }
 
 impl ReadPlan {
-    fn new(events: u8, poll: bool, retry: bool) -> Self {
-        if events & (MEDIA | MANUAL) != 0 || retry {
+    fn new(
+        events: u8,
+        poll: bool,
+        previous: &Snapshot,
+        playing: bool,
+        retry: &ArtRetry,
+        now: Instant,
+    ) -> Self {
+        // PlaybackInfoChanged can precede MediaPropertiesChanged. Check the
+        // cached paused track before publishing it as playing for the first time.
+        let starting = playing && !previous.playing && previous.has_media();
+        if events & MANUAL != 0 || retry.due(events, poll, now) {
             Self::Cover
-        } else if poll {
+        } else if poll || starting || events & MEDIA != 0 {
+            // Even during cover backoff, prepare_cover must see track changes.
             Self::Metadata
         } else {
             Self::Timeline
@@ -1134,8 +1151,7 @@ impl Selected {
 }
 
 fn same_track(a: &Snapshot, b: &Snapshot) -> bool {
-    // Live streams can extend their timeline on every tick. An explicit MEDIA
-    // event still refreshes the cover even when all of the text is unchanged.
+    // Live streams can extend their timeline on every tick.
     a.source == b.source && a.title == b.title && a.artist == b.artist && a.album == b.album
 }
 
@@ -1147,13 +1163,14 @@ struct ArtRetry {
 }
 
 impl ArtRetry {
-    fn due(&self, events: u8, now: Instant) -> bool {
-        // A provider may signal only playback changes when replacing a cover
-        // without changing the title. Never wake up or read on CLOCK for this.
-        match self.at {
-            Some(deadline) => now >= deadline,
-            None => events & SCAN != 0 && self.recheck_at.is_some_and(|time| now >= time),
+    fn due(&self, events: u8, poll: bool, now: Instant) -> bool {
+        if let Some(deadline) = self.at {
+            return now >= deadline;
         }
+        // Reuse periodic polls for providers that only signal timeline changes.
+        // The recheck deadline alone never wakes the worker.
+        events & MEDIA != 0
+            || (poll || events & SCAN != 0) && self.recheck_at.is_some_and(|time| now >= time)
     }
 
     fn accept(&mut self, current: &mut Option<Artwork>, bytes: Option<&[u8]>, now: Instant) {
