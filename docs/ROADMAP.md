@@ -26,6 +26,7 @@
 | 14 · 설치 정리 | v0.3.0 원본 지원 파일 정리, 사용자 설정·추가 파일·수정 테마 보존 | [설치 코드](../packaging/installer.iss) | [정리 기준과 결과](STAGE-14.md) |
 | 15 · Windows 빌드 | Node.js 24 지원 액션 고정 및 다운로드한 파일 대조 | [워크플로](../.github/workflows/windows-build.yml) | [빌드 검증](RELEASE.md) |
 | 16 · 포터블 문서 | 한영 가이드의 빌드 문서 링크 복구 및 ZIP 내부 링크 검사 | [검사 코드](../scripts/test_release.ps1) | [파트 16](STAGE-16.md) |
+| 17 · 실사용 분석 준비 | 관찰 CSV의 구간별 중앙값, 최댓값과 측정 공백 확인. 실사용 판정 대기 | [분석 코드](../scripts/summarize_overlay.py) | [파트 17](STAGE-17.md) |
 | PM · 통합 | 설정 이관, 가시성, 트레이, 창·메시지 처리, 테스트와 패키징 | [main.rs](../native/src/main.rs) · [desktop.rs](../native/src/desktop.rs) | [검증 기록](VALIDATION.md) · [빌드](RELEASE.md) |
 
 ## 단계별 결정
