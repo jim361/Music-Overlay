@@ -26,6 +26,15 @@
 - **여러 플레이어** — Spotify와 브라우저 중 원하는 세션 고정. 세션 종료 시 자동 선택으로 복귀
 - **게임별 설정** — 활성 게임에 따라 프리셋 전환 또는 카드 숨김. 게임을 벗어나면 기존 설정 복원
 
+<details>
+<summary><strong>v0.7.1 설정 창 보기</strong> · 한영 메뉴 7개와 키보드 탐색</summary>
+
+![한국어 설정 창의 일반 화면과 표시 모드, 표시 시간 및 시작 옵션](docs/images/settings.ko.png)
+
+[설정 창 동작과 검증](docs/NATIVE_PANEL.md) · [Rust 구현](native/src/panel.rs)
+
+</details>
+
 ## 미디어 세션에서 화면까지
 
 ![Windows 미디어 세션과 활성 창 정보를 결합해 카드를 그리고 Win32 투명 창으로 표시하는 과정](docs/portfolio/architecture.ko.svg)

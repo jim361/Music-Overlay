@@ -700,6 +700,96 @@ fn presets_are_updated_locally_and_reset_preserves_startup() {
 }
 
 #[test]
+fn page_navigation_and_duration_help_follow_the_selected_language() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Dialog::open(Settings::default(), false);
+    assert_eq!(d.text(DURATION_NOTE), "곡 변경 시에만 사용");
+    d.combo(LANGUAGE, 1);
+    d.preview();
+    assert_eq!(d.text(DURATION_NOTE), "Only on track change");
+    d.combo(DISPLAY, 1);
+    d.preview();
+    assert_eq!(d.text(DURATION_NOTE), "seconds (1–60)");
+    let pages = [
+        (GENERAL, LANGUAGE),
+        (MEDIA, STICKY),
+        (GAMES, GAME_AUTO),
+        (LAYOUT, ART),
+        (STYLE, FONT),
+        (EFFECTS, SHADOW),
+        (PRESETS, LIST),
+    ];
+    for (page, _) in pages {
+        d.click(page);
+        for (other, item) in pages {
+            assert_eq!(
+                unsafe { IsDlgButtonChecked(d.0, other) } == BST_CHECKED,
+                page == other
+            );
+            assert_eq!(unsafe { IsWindowVisible(d.item(item)) } != 0, page == other);
+        }
+        d.quiet();
+    }
+    d.click(IDCANCEL);
+    d.closed();
+}
+
+#[test]
+fn game_placeholder_tracks_add_remove_and_page_switch() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Dialog::open(Settings::default(), false);
+    d.click(GAMES);
+    let styled = !unsafe { GetDlgItem(d.0, FRAME + GAME_LIST) }.is_null();
+    if styled {
+        assert_eq!(unsafe { IsWindowVisible(d.item(GAME_LIST)) }, 0);
+        assert!(!d.text(FRAME + GAME_LIST).is_empty());
+        unsafe {
+            SendMessageW(d.item(FRAME + GAME_EXE), WM_LBUTTONDOWN, 0, 0);
+            assert_eq!(GetFocus(), d.item(GAME_EXE));
+        }
+    }
+    d.edit(GAME_EXE, "sample.exe");
+    d.click(GAME_SET);
+    assert_ne!(unsafe { IsWindowVisible(d.item(GAME_LIST)) }, 0);
+    d.click(STYLE);
+    assert_eq!(unsafe { IsWindowVisible(d.item(GAME_LIST)) }, 0);
+    d.click(GAMES);
+    assert_ne!(unsafe { IsWindowVisible(d.item(GAME_LIST)) }, 0);
+    d.click(GAME_DELETE);
+    if styled {
+        assert_eq!(unsafe { IsWindowVisible(d.item(GAME_LIST)) }, 0);
+        assert!(!d.text(FRAME + GAME_LIST).is_empty());
+    }
+    d.quiet();
+    d.click(IDCANCEL);
+    d.closed();
+}
+
+#[test]
+fn arrow_keys_move_the_sidebar_selection_and_wrap_without_applying() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Dialog::open(Settings::default(), false);
+    let mut current = GENERAL;
+    for (key, next, item) in [
+        (VK_DOWN, MEDIA, STICKY),
+        (VK_DOWN, GAMES, GAME_EXE),
+        (VK_UP, MEDIA, PRIORITY),
+        (VK_UP, GENERAL, LANGUAGE),
+        (VK_UP, PRESETS, LIST),
+        (VK_DOWN, GENERAL, DISPLAY),
+    ] {
+        d.key(current, key);
+        assert_eq!(unsafe { GetFocus() }, d.item(next));
+        assert_eq!(unsafe { IsDlgButtonChecked(d.0, next) }, BST_CHECKED);
+        assert_ne!(unsafe { IsWindowVisible(d.item(item)) }, 0);
+        d.quiet();
+        current = next;
+    }
+    d.key(current, VK_ESCAPE);
+    d.closed();
+}
+
+#[test]
 fn dialog_keyboard_navigation() {
     let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
     let d = Dialog::open(Settings::default(), false);
@@ -729,6 +819,9 @@ fn dialog_keyboard_navigation() {
 
 #[test]
 fn repeated_open_close_releases_native_resources() {
+    use windows_sys::Win32::Graphics::Gdi::{
+        RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
+    };
     use windows_sys::Win32::System::Threading::{
         GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources,
     };
@@ -744,6 +837,22 @@ fn repeated_open_close_releases_native_resources() {
         eprintln!("cycle {i}: edit");
         d.edit(ACCENT, "#678ABC");
         assert_eq!(d.preview().accent, 0x678abc);
+        // Exercise the custom paint path before closing, even when the test
+        // driver would otherwise destroy the dialog before WM_PAINT runs.
+        for page in [STYLE, EFFECTS, GAMES, PRESETS] {
+            d.click(page);
+            assert_ne!(
+                unsafe {
+                    RedrawWindow(
+                        d.0,
+                        std::ptr::null(),
+                        std::ptr::null_mut(),
+                        RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+                    )
+                },
+                0
+            );
+        }
         eprintln!("cycle {i}: cancel");
         d.click(IDCANCEL);
         d.closed();

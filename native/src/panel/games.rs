@@ -120,6 +120,22 @@ impl Panel {
         }
         let height = ui.msg(GAME_LIST, LB_GETITEMHEIGHT, 0, 0).max(1) as usize;
         ui.msg(GAME_LIST, LB_SETHORIZONTALEXTENT, max * height, 0);
+        if ui.styled {
+            let empty = d.rules.game_rules.is_empty();
+            ui.set(
+                FRAME + GAME_LIST,
+                if empty {
+                    s.tr("아직 등록한 게임이 없습니다.", "No games added yet.")
+                } else {
+                    ""
+                },
+            );
+            if ui.checked(GAMES) {
+                unsafe {
+                    ShowWindow(ui.item(GAME_LIST), if empty { SW_HIDE } else { SW_SHOWNA });
+                }
+            }
+        }
         self.game_controls(d);
     }
 

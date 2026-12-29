@@ -26,6 +26,15 @@
 - **Multiple players** — Pin a Spotify or browser session, with automatic selection restored when it closes
 - **Per-game preferences** — Switch presets or hide the card while a game has focus, then restore the previous settings
 
+<details>
+<summary><strong>View Settings in v0.7.1</strong> · Seven pages, Korean and English, keyboard navigation</summary>
+
+![General settings with media source, display mode, duration and startup controls](../images/settings.en.png)
+
+[Settings behavior and tests (Korean)](../NATIVE_PANEL.md) · [Rust implementation](../../native/src/panel.rs)
+
+</details>
+
 ## From media session to screen
 
 ![Windows media and the foreground app feed the display logic, then a renderer draws the card for a layered Win32 window](architecture.en.svg)

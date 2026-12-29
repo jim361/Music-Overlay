@@ -22,6 +22,7 @@
 - **게임별 전환** — 설정에서 실제 게임 실행 파일에 프리셋 또는 숨김 규칙 연결. 다른 앱으로 전환하면 평소 설정 복귀
 - **재생 앱 선택** — Spotify와 브라우저의 우선순위 조절, 세션 고정, 앨범 표지와 미디어 대표 이미지 표시
 - **가독성** — 글자 정렬, 자동 대비 외곽선, 두께와 그림자 조절. `Ctrl+Alt+O`로 직접 숨긴 카드는 다시 켤 때까지 숨김 유지
+- **설정 창** — 왼쪽 메뉴 7개와 현재 화면 강조, 방향키 탐색, 작은 화면용 축소형과 Windows 고대비 모드용 기본 컨트롤. 기존 설정과 프리셋 유지
 
 ### v0.3.0에서 업데이트
 
@@ -55,6 +56,7 @@ See the current track and cover art without leaving your game. This version repl
 - **Game rules** — Assign a preset or hide the overlay for a game executable. Switch away to restore your usual settings.
 - **Media selection** — Set player priorities, pin a session and display cover art or the media thumbnail supplied by the player.
 - **Readability** — Adjust alignment, outline contrast, thickness and shadows. A card hidden with `Ctrl+Alt+O` stays hidden until you show it again.
+- **Settings** — Use the arrow keys to navigate seven sidebar pages. Small work areas get a compact layout. Windows high contrast uses system controls. Existing settings and presets carry over.
 
 ### Upgrade from v0.3.0
 

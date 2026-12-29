@@ -1,4 +1,6 @@
 //! Modeless settings dialog. The caller pumps IsDialogMessageW on the creating thread.
+#[path = "panel/appearance.rs"]
+mod appearance;
 #[path = "panel/games.rs"]
 mod games;
 use std::{
@@ -53,12 +55,16 @@ pub(super) mod id {
     pub const EFFECTS: i32 = 14;
     pub const MEDIA: i32 = 15;
     pub const GAMES: i32 = 16;
+    pub const BRAND: i32 = 17;
+    pub const SHORTCUT: i32 = 18;
+    pub const DIVIDER: i32 = 19;
     pub const LANGUAGE: i32 = 20;
     pub const SOURCE: i32 = 21;
     pub const DISPLAY: i32 = 22;
     pub const SECONDS: i32 = 23;
     pub const HIDE_IDLE: i32 = 24;
     pub const STARTUP: i32 = 25;
+    pub const DURATION_NOTE: i32 = 26;
     pub const ART: i32 = 30;
     pub const TITLE: i32 = 31;
     pub const DETAILS: i32 = 32;
@@ -110,6 +116,7 @@ pub(super) mod id {
     pub const SWATCH: i32 = 100; // + color edit ID
     pub const PICK: i32 = 200; // + color edit ID
     pub const SPIN: i32 = 300; // + numeric edit ID
+    pub const FRAME: i32 = 400; // + edit or list ID
 }
 use id::*;
 
@@ -117,6 +124,69 @@ type Label = (&'static str, &'static str);
 type Bounds = [i32; 4]; // x, y, width, height in dialog units
 const ALWAYS: i32 = 0;
 const LAST_PAGE: i32 = GAMES;
+const SIDEBAR: i32 = 104;
+const PAGE_X: i32 = SIDEBAR + 8;
+const PAGE_Y: i32 = 18;
+const HEIGHT: i16 = 278;
+const COMPACT_HEIGHT: i16 = 234;
+const PAGES: [(i32, Label, Label); 7] = [
+    (
+        GENERAL,
+        ("일반", "General"),
+        (
+            "재생 앱과 오버레이를 표시할 시점을 선택하세요.",
+            "Choose a media source and when to show the overlay.",
+        ),
+    ),
+    (
+        MEDIA,
+        ("미디어", "Media"),
+        (
+            "여러 앱이 재생 중일 때 먼저 표시할 앱을 정하세요.",
+            "Choose which app takes priority when several are playing.",
+        ),
+    ),
+    (
+        GAMES,
+        ("게임", "Games"),
+        (
+            "게임별로 프리셋을 바꾸거나 오버레이를 숨길 수 있어요.",
+            "Switch presets or hide the overlay while a game is active.",
+        ),
+    ),
+    (
+        LAYOUT,
+        ("레이아웃", "Layout"),
+        (
+            "카드에 표시할 정보와 화면에서의 위치를 조절하세요.",
+            "Choose what appears on the card and where it sits.",
+        ),
+    ),
+    (
+        STYLE,
+        ("글꼴과 색", "Font && colors"),
+        (
+            "글꼴과 색상을 바꾸면 오버레이에서 바로 확인할 수 있어요.",
+            "Preview font and color changes directly on the overlay.",
+        ),
+    ),
+    (
+        EFFECTS,
+        ("글자 효과", "Effects"),
+        (
+            "밝은 장면에서도 글자가 잘 보이도록 외곽선과 그림자를 조절하세요.",
+            "Adjust outlines and shadows to keep text legible in bright scenes.",
+        ),
+    ),
+    (
+        PRESETS,
+        ("프리셋", "Presets"),
+        (
+            "목록에서 미리 보거나 현재 설정을 새 이름으로 저장하세요.",
+            "Preview a preset or save the current settings under a new name.",
+        ),
+    ),
+];
 const EMPTY: Label = ("", "");
 const SS_ETCHEDHORZ: u32 = 0x10;
 const SS_NOTIFY: u32 = 0x100;
@@ -144,6 +214,8 @@ struct Control {
 
 struct Ui {
     hwnd: HWND,
+    styled: bool,
+    compact: bool,
     controls: Vec<Control>,
     page: i32,
     fonts: Vec<String>,
@@ -151,6 +223,14 @@ struct Ui {
 }
 
 impl Ui {
+    fn page_y(&self) -> i32 {
+        if self.compact {
+            PAGE_Y - i32::from(HEIGHT - COMPACT_HEIGHT)
+        } else {
+            PAGE_Y
+        }
+    }
+
     fn item(&self, id: i32) -> HWND {
         unsafe { GetDlgItem(self.hwnd, id) }
     }
@@ -192,7 +272,10 @@ impl Ui {
         unsafe {
             CheckRadioButton(self.hwnd, GENERAL, LAST_PAGE, page);
             for c in &self.controls {
-                let show = c.page == ALWAYS || c.page == page;
+                let show = (c.page == ALWAYS || c.page == page)
+                    && !(self.styled
+                        && c.id == GAME_LIST
+                        && self.msg(GAME_LIST, LB_GETCOUNT, 0, 0) == 0);
                 ShowWindow(self.item(c.id), if show { SW_SHOWNA } else { SW_HIDE });
             }
         }
@@ -208,10 +291,10 @@ impl Ui {
     ) -> Result<(), String> {
         let [left, top, width, height] = bounds;
         // Page content shares a coordinate system to the right of the navigation.
-        let (left, top) = if (GENERAL..=LAST_PAGE).contains(&id) {
+        let (left, top) = if (GENERAL..=DIVIDER).contains(&id) {
             (left, top)
         } else {
-            (left + 82, top - 24)
+            (left + PAGE_X, top + self.page_y())
         };
         let mut r = RECT {
             left,
@@ -224,12 +307,19 @@ impl Ui {
         } else {
             id
         };
-        let edge = if matches!(id, SECONDS | MARGIN..=OPACITY | TITLE_SIZE..=META_SIZE | OUTLINE_COLOR..=ACCENT | SHADOW_OPACITY | SHADOW_DISTANCE | LIST | NAME | PRIORITY | EXCLUDED | GAME_EXE | GAME_LIST)
-        {
+        let field = matches!(id, SECONDS | MARGIN..=OPACITY | TITLE_SIZE..=META_SIZE | OUTLINE_COLOR..=ACCENT | SHADOW_OPACITY | SHADOW_DISTANCE | LIST | NAME | PRIORITY | EXCLUDED | GAME_EXE | GAME_LIST);
+        let edge = if field && !self.styled {
             WS_EX_CLIENTEDGE
         } else {
             0
         };
+        if field && self.styled {
+            // Keep editing, caret placement, selection and scrollbars entirely native.
+            r.left += 4;
+            r.right -= 4;
+            r.top += 3;
+            r.bottom -= 2;
+        }
         unsafe {
             if MapDialogRect(self.hwnd, &mut r) == 0 {
                 return Err(format!(
@@ -256,12 +346,36 @@ impl Ui {
             }
             let font = SendMessageW(self.hwnd, WM_GETFONT, 0, 0);
             SendMessageW(child, WM_SETFONT, font as usize, 0);
+            if self.styled && (GENERAL..=DIVIDER).contains(&id) {
+                appearance::install(child, appearance::NAV);
+            }
         }
         self.controls.push(Control {
             id,
             page: self.page,
             label,
         });
+        if field && self.styled {
+            // Added after the input so its border sits behind the native child.
+            self.add(
+                FRAME + id,
+                w!("STATIC"),
+                WS_CLIPSIBLINGS | SS_NOTIFY,
+                bounds,
+                EMPTY,
+            )?;
+            self.decorate(appearance::FIELD);
+            if matches!(id, LIST | GAME_LIST) {
+                let mut size = RECT {
+                    bottom: 14,
+                    ..Default::default()
+                };
+                unsafe {
+                    MapDialogRect(self.hwnd, &mut size);
+                }
+                self.msg(id, LB_SETITEMHEIGHT, 0, size.bottom as isize);
+            }
+        }
         Ok(())
     }
 
@@ -269,7 +383,20 @@ impl Ui {
         self.add(0, w!("STATIC"), 0, r, text)
     }
 
+    fn decorate(&self, kind: usize) {
+        if self.styled
+            && let Some(c) = self.controls.last()
+        {
+            appearance::install(self.item(c.id), kind);
+        }
+    }
+
     fn group(&mut self, y: i32, h: i32, text: Label) -> Result<(), String> {
+        if self.styled {
+            self.add(0, w!("STATIC"), WS_GROUP, [12, y, 284, 12], text)?;
+            self.decorate(appearance::SECTION);
+            return Ok(());
+        }
         self.add(
             0,
             w!("BUTTON"),
@@ -285,7 +412,9 @@ impl Ui {
         } else {
             BS_PUSHBUTTON
         };
-        self.add(id, w!("BUTTON"), WS_TABSTOP | style as u32, r, text)
+        self.add(id, w!("BUTTON"), WS_TABSTOP | style as u32, r, text)?;
+        self.decorate(appearance::BUTTON);
+        Ok(())
     }
 
     fn toggle(&mut self, id: i32, x: i32, y: i32, width: i32, text: Label) -> Result<(), String> {
@@ -295,7 +424,9 @@ impl Ui {
             WS_TABSTOP | BS_AUTOCHECKBOX as u32,
             [x, y, width, 14],
             text,
-        )
+        )?;
+        self.decorate(appearance::CHECK);
+        Ok(())
     }
 
     fn combo(&mut self, id: i32, x: i32, y: i32, width: i32) -> Result<(), String> {
@@ -305,7 +436,20 @@ impl Ui {
             WS_TABSTOP | WS_VSCROLL | CBS_DROPDOWNLIST as u32,
             [x, y, width, 145],
             EMPTY,
-        )
+        )?;
+        if self.styled {
+            let mut size = RECT {
+                bottom: 14,
+                ..Default::default()
+            };
+            unsafe {
+                MapDialogRect(self.hwnd, &mut size);
+            }
+            self.msg(id, CB_SETITEMHEIGHT, usize::MAX, size.bottom as isize);
+            self.msg(id, CB_SETITEMHEIGHT, 0, size.bottom as isize);
+            self.decorate(appearance::COMBO);
+        }
+        Ok(())
     }
 
     fn number(&mut self, id: i32, x: i32, y: i32, width: i32) -> Result<(), String> {
@@ -325,6 +469,7 @@ impl Ui {
             [x, y, 10, 15],
             EMPTY,
         )?;
+        self.decorate(appearance::SPIN_BUTTON);
         self.msg(SPIN + id, UDM_SETBUDDY, self.item(id) as usize, 0);
         self.msg(SPIN + id, UDM_SETRANGE32, min as usize, max as isize);
         Ok(())
@@ -342,7 +487,11 @@ impl Ui {
         self.add(
             SWATCH + id,
             w!("STATIC"),
-            SS_NOTIFY | SS_SUNKEN,
+            if self.styled {
+                SS_NOTIFY
+            } else {
+                SS_NOTIFY | SS_SUNKEN
+            },
             [215, y, 16, 15],
             EMPTY,
         )?;
@@ -350,18 +499,19 @@ impl Ui {
     }
 
     fn build(&mut self) -> Result<(), String> {
-        for (index, (id, text)) in [
-            (GENERAL, ("일반", "General")),
-            (MEDIA, ("미디어", "Media")),
-            (GAMES, ("게임", "Games")),
-            (LAYOUT, ("레이아웃", "Layout")),
-            (STYLE, ("글꼴과 색", "Font && colors")),
-            (EFFECTS, ("글자 효과", "Effects")),
-            (PRESETS, ("프리셋", "Presets")),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        let (brand, row, height) = if self.compact {
+            (36, 22, i32::from(COMPACT_HEIGHT))
+        } else {
+            (44, 26, i32::from(HEIGHT))
+        };
+        self.add(
+            BRAND,
+            w!("STATIC"),
+            0,
+            [0, 0, SIDEBAR, brand],
+            ("Music Overlay", "Music Overlay"),
+        )?;
+        for (index, (id, text, _)) in PAGES.into_iter().enumerate() {
             let first = if id == GENERAL {
                 WS_GROUP | WS_TABSTOP
             } else {
@@ -371,9 +521,33 @@ impl Ui {
                 id,
                 w!("BUTTON"),
                 first | (BS_AUTORADIOBUTTON | BS_PUSHLIKE) as u32,
-                [10, 12 + index as i32 * 25, 74, 21],
+                [0, brand + index as i32 * row, SIDEBAR, row],
                 text,
             )?;
+        }
+        let footer = brand + PAGES.len() as i32 * row;
+        self.add(
+            SHORTCUT,
+            w!("STATIC"),
+            WS_GROUP,
+            [0, footer, SIDEBAR, height - footer],
+            if self.styled {
+                ("오버레이 표시 전환", "Toggle overlay")
+            } else {
+                (
+                    "오버레이 표시 전환\r\nCtrl + Alt + O",
+                    "Toggle overlay\r\nCtrl + Alt + O",
+                )
+            },
+        )?;
+        if !self.compact {
+            for (page, title, hint) in PAGES {
+                self.page = page;
+                self.label([12, -7, 284, 18], title)?;
+                self.decorate(appearance::TITLE);
+                self.label([12, 14, 284, 13], hint)?;
+                self.decorate(appearance::HINT);
+            }
         }
 
         self.page = GENERAL;
@@ -383,12 +557,12 @@ impl Ui {
             (SOURCE, 74, ("미디어 소스", "Media source")),
             (DISPLAY, 97, ("표시 모드", "Display mode")),
         ] {
-            self.label([24, y + 2, 90, 13], text)?;
+            self.label([24, y + 4, 90, 13], text)?;
             self.combo(id, 116, y, 166)?;
         }
-        self.label([24, 122, 90, 13], ("표시 시간", "Show for"))?;
+        self.label([24, 123, 90, 13], ("표시 시간", "Show for"))?;
         self.number(SECONDS, 116, 119, 51)?;
-        self.label([175, 122, 108, 13], ("초 (1~60)", "seconds (1–60)"))?;
+        self.add(DURATION_NOTE, w!("STATIC"), 0, [175, 123, 110, 13], EMPTY)?;
         self.group(153, 54, ("동작", "Behavior"))?;
         self.toggle(
             HIDE_IDLE,
@@ -485,7 +659,7 @@ impl Ui {
         self.toggle(TIME, 24, 69, 76, ("재생 시간", "Time"))?;
         self.toggle(PROGRESS, 103, 69, 140, ("진행 표시줄", "Progress bar"))?;
         self.group(98, 109, ("위치 및 효과", "Placement and effects"))?;
-        self.label([24, 116, 58, 12], ("화면 위치", "Position"))?;
+        self.label([24, 117, 58, 12], ("화면 위치", "Position"))?;
         self.combo(CORNER, 84, 113, 76)?;
         self.label([170, 116, 67, 12], ("여백 (px)", "Margin (px)"))?;
         self.number(MARGIN, 238, 113, 46)?;
@@ -603,20 +777,26 @@ impl Ui {
         self.label(
             [160, 178, 136, 31],
             (
-                "저장과 삭제는 취소를 눌러도 유지됩니다.",
-                "Cancel does not undo saves or deletions.",
+                "저장과 삭제는 즉시 반영됩니다.",
+                "Saves and deletions take effect immediately.",
             ),
         )?;
 
         self.page = ALWAYS;
-        self.add(0, w!("STATIC"), SS_ETCHEDHORZ, [12, 215, 284, 1], EMPTY)?;
+        self.add(
+            DIVIDER,
+            w!("STATIC"),
+            if self.styled { 0 } else { SS_ETCHEDHORZ },
+            [PAGE_X + 12, self.page_y() + 216, 284, 1],
+            EMPTY,
+        )?;
         self.button(
             RESET,
-            [12, 224, 90, 18],
+            [12, 228, 96, 20],
             ("기본값으로 초기화", "Reset to defaults"),
         )?;
-        self.button(IDOK, [172, 224, 60, 18], ("확인", "OK"))?;
-        self.button(IDCANCEL, [236, 224, 60, 18], ("취소", "Cancel"))?;
+        self.button(IDOK, [168, 228, 60, 20], ("확인", "OK"))?;
+        self.button(IDCANCEL, [236, 228, 60, 20], ("취소", "Cancel"))?;
         for font in &self.fonts {
             self.msg(FONT, CB_ADDSTRING, 0, wide(font).as_ptr() as isize);
         }
@@ -892,6 +1072,14 @@ impl Panel {
         for id in [SECONDS, SPIN + SECONDS] {
             self.ui.enable(id, s.display == "on_change");
         }
+        self.ui.set(
+            DURATION_NOTE,
+            if s.display == "on_change" {
+                s.tr("초 (1~60)", "seconds (1–60)")
+            } else {
+                s.tr("곡 변경 시에만 사용", "Only on track change")
+            },
+        );
         for id in [MARGIN, SPIN + MARGIN] {
             self.ui.enable(id, s.corner != "free");
         }
@@ -1289,7 +1477,10 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         }
         return 0;
     }
-    if !matches!(msg, WM_CLOSE | WM_COMMAND | WM_CTLCOLORSTATIC) {
+    if !matches!(
+        msg,
+        WM_CLOSE | WM_COMMAND | WM_CTLCOLORSTATIC | WM_CTLCOLORDLG | WM_CTLCOLORBTN
+    ) {
         return 0;
     }
     let Some(panel) = find_panel(hwnd) else {
@@ -1304,20 +1495,39 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         }
         WM_COMMAND => {
             // Updating edit controls synchronously sends more WM_COMMANDs.
+            let id = (w & 0xffff) as i32;
+            let code = ((w >> 16) & 0xffff) as u32;
+            if panel.ui.styled
+                && matches!(
+                    code,
+                    EN_SETFOCUS | EN_KILLFOCUS | LBN_SETFOCUS | LBN_KILLFOCUS
+                )
+            {
+                let frame = panel.ui.item(FRAME + id);
+                if !frame.is_null() {
+                    unsafe {
+                        InvalidateRect(frame, null(), 0);
+                    }
+                }
+            }
             if !panel.closing.get()
                 && let Ok(mut d) = panel.draft.try_borrow_mut()
             {
-                panel.command((w & 0xffff) as i32, ((w >> 16) & 0xffff) as u32, &mut d);
+                panel.command(id, code, &mut d);
             }
             1
         }
-        WM_CTLCOLORSTATIC => unsafe {
+        WM_CTLCOLORDLG | WM_CTLCOLORBTN | WM_CTLCOLORSTATIC => unsafe {
             let id = GetDlgCtrlID(l as HWND);
             if (SWATCH + OUTLINE_COLOR..=SWATCH + ACCENT).contains(&id) {
                 let rgb = panel.swatches.get()[(id - SWATCH - OUTLINE_COLOR) as usize];
                 SetBkColor(w as HDC, color_ref(rgb));
                 SetDCBrushColor(w as HDC, color_ref(rgb));
                 GetStockObject(DC_BRUSH) as isize
+            } else if panel.ui.styled {
+                SetTextColor(w as HDC, color_ref(0x354258));
+                SetBkColor(w as HDC, 0xffffff);
+                GetStockObject(WHITE_BRUSH) as isize
             } else {
                 0
             }
@@ -1352,46 +1562,24 @@ pub fn open(
             apps.push(key);
         }
     }
-    let template = Template {
-        header: DLGTEMPLATE {
-            style: WS_POPUP
-                | WS_CAPTION
-                | WS_SYSMENU
-                | (DS_MODALFRAME | DS_CENTER | DS_SETFONT) as u32,
-            dwExtendedStyle: WS_EX_APPWINDOW,
-            cx: 390,
-            cy: 228,
-            ..Default::default()
-        },
-        menu_class_title: [0; 3],
-        points: 9,
-        face: (*b"Segoe UI\0").map(u16::from),
+    let icc = INITCOMMONCONTROLSEX {
+        dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
+        dwICC: ICC_UPDOWN_CLASS,
     };
-    let hwnd = unsafe {
-        let icc = INITCOMMONCONTROLSEX {
-            dwSize: size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_UPDOWN_CLASS,
-        };
-        if InitCommonControlsEx(&icc) == 0 {
-            return Err("InitCommonControlsEx(ICC_UPDOWN_CLASS) failed".into());
-        }
-        CreateDialogIndirectParamW(
-            GetModuleHandleW(null()),
-            (&raw const template).cast(),
-            null_mut(),
-            Some(dialog_proc),
-            0,
-        )
-    };
-    if hwnd.is_null() {
-        return Err(format!(
-            "CreateDialogIndirectParamW: {}",
-            std::io::Error::last_os_error()
-        ));
+    if unsafe { InitCommonControlsEx(&icc) } == 0 {
+        return Err("InitCommonControlsEx(ICC_UPDOWN_CLASS) failed".into());
     }
-
+    let mut hwnd = create_dialog(false)?;
+    let compact = exceeds_work_area(hwnd);
+    if compact {
+        // Recreate before installing controls or publishing the handle to the caller.
+        unsafe { DestroyWindow(hwnd) };
+        hwnd = create_dialog(true)?;
+    }
     let mut ui = Ui {
         hwnd,
+        styled: !appearance::high_contrast(),
+        compact,
         controls: Vec::new(),
         page: ALWAYS,
         fonts: fonts(hwnd, &settings, &presets),
@@ -1434,5 +1622,56 @@ pub fn open(
         ShowWindow(hwnd, SW_SHOW);
         SendMessageW(hwnd, WM_NEXTDLGCTL, GetDlgItem(hwnd, GENERAL) as usize, 1);
     }
+    Ok(hwnd)
+}
+
+// Compare actual window pixels, including the caption, with the monitor minus its taskbar.
+fn exceeds_work_area(hwnd: HWND) -> bool {
+    let mut rect = RECT::default();
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        GetWindowRect(hwnd, &mut rect) != 0
+            && GetMonitorInfoW(monitor, &mut info) != 0
+            && (rect.bottom - rect.top > info.rcWork.bottom - info.rcWork.top
+                || rect.right - rect.left > info.rcWork.right - info.rcWork.left)
+    }
+}
+
+fn create_dialog(compact: bool) -> Result<HWND, String> {
+    let template = Template {
+        header: DLGTEMPLATE {
+            style: WS_POPUP
+                | WS_CAPTION
+                | WS_SYSMENU
+                | (DS_MODALFRAME | DS_CENTER | DS_SETFONT) as u32,
+            dwExtendedStyle: WS_EX_APPWINDOW,
+            cx: 428,
+            cy: if compact { COMPACT_HEIGHT } else { HEIGHT },
+            ..Default::default()
+        },
+        menu_class_title: [0; 3],
+        points: if compact { 9 } else { 10 },
+        face: (*b"Segoe UI\0").map(u16::from),
+    };
+    let hwnd = unsafe {
+        CreateDialogIndirectParamW(
+            GetModuleHandleW(null()),
+            (&raw const template).cast(),
+            null_mut(),
+            Some(dialog_proc),
+            0,
+        )
+    };
+    if hwnd.is_null() {
+        return Err(format!(
+            "CreateDialogIndirectParamW: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+
     Ok(hwnd)
 }

@@ -38,11 +38,13 @@ In **Settings → Media**, set app priority and exclusions for Auto. You can kee
 
 ## Appearance
 
+The yellow highlight in the sidebar marks the current page. With the sidebar focused, use ↑ or ↓ to change pages and Tab to reach the controls. If the window would exceed the desktop work area, Settings opens in a compact layout without the page heading. Windows high contrast uses standard system controls.
+
 Under **Effects**, set the text outline to Off or choose 0.5–3 px in 0.5 px steps. The default is 1.5 px. Automatic mode picks black or white separately for each text color. Turn it off to pick one outline color or enter a `#RRGGBB` value.
 
 Enable **Show shadow** to set a color, opacity (0–100%) and offset (1–6 px down and right). Shadows work independently of outlines. The overlay previews both effects before you save.
 
-Settings previews your changes on the overlay, using sample text when no track is available. Choose a display duration of 1–60 seconds, hide the card while idle, select a corner and margin, or use free placement. Adjust the text width, opacity, font, text alignment, colors and visible elements. Try the automatic accent, scrolling titles or track transition. Leave only the cover checked for an artwork-only card.
+Settings previews your changes on the overlay, using sample text when no track is available. Under **General**, choose **Display mode → On track change** to enable **Show for** (1–60 seconds). You can hide the card while idle, select a corner and margin, or use free placement. Adjust the text width, opacity, font, text alignment, colors and visible elements. Try the automatic accent, scrolling titles or track transition. Leave only the cover checked for an artwork-only card.
 
 During preview, close Settings before using the hotkey or changing the source, preset, game switching or position from the tray. A manually hidden card stays hidden after you apply changes.
 

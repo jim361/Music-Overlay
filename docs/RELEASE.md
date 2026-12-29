@@ -22,7 +22,7 @@
 
 - `dist\native\MusicSkinOverlay.exe`는 단독 실행 파일이다.
 - `artifacts\MusicSkinOverlay-v0.7.1-win-x64.zip`은 실행 파일, 라이선스, 한영 사용 설명서를 포함한다.
-- `artifacts\MusicOverlaySetup-v0.7.1-win-x64.exe`는 기존 AppId를 유지한 설치 마법사다. 사용자 설정은 설치 디렉터리 밖에 저장된다. [파트 14](STAGE-14.md)의 해시로 구버전 정리를 포함한 설치본을 구분한다.
+- `artifacts\MusicOverlaySetup-v0.7.1-win-x64.exe`는 기존 AppId를 유지한 설치 마법사다. 사용자 설정은 설치 디렉터리 밖에 저장된다. [파트 14](STAGE-14.md)는 구버전 정리 기준을, [파트 20](STAGE-20.md)은 새 설정 창이 포함된 로컬 빌드의 해시를 기록한다.
 
 ## 테스트
 
