@@ -81,7 +81,7 @@ python -B scripts\measure_memory.py dist\native\MusicSkinOverlay.exe --dummy
 
 개발 브랜치에서는 파일 개수, 이름과 SHA-256이 원본과 일치해야 한다. 실행 로그에서 두 파일의 `Verified download`와 Node.js 경고 유무를 확인한다. 이 검사는 릴리스를 생성하지 않는다.
 
-`develop/v0.7` 푸시의 GitHub 호스팅 Windows 작업에서만 [설치 검사](../scripts/test_installer_ci.ps1)를 실행한다. 기존 공개 v0.3.0 설치본의 해시를 먼저 검증한다. 설치와 제거 후 설정과 사용자 파일의 해시가 다르거나, 원본 상태인 v0.3.0 위에 덮어쓴 뒤 지원 파일이 남으면 CI가 실패한다. 수정하거나 잠근 파일이 있을 때의 보존 기준은 [파트 14](STAGE-14.md)에 정리했다.
+`develop/v0.7` 푸시의 GitHub 호스팅 Windows 작업에서만 [설치 검사](../scripts/test_installer_ci.ps1)를 실행한다. 기존 공개 v0.3.0 설치본의 해시를 먼저 검증한다. 설치와 제거 후 설정과 사용자 파일의 해시가 다르거나, 원본 상태인 v0.3.0 위에 덮어쓴 뒤 지원 파일이 남으면 CI가 실패한다. [파트 21](STAGE-21.md)에서는 네이티브 재설치 전부터 있던 Python 파일과 LICENSE, 편집·잠금 파일 및 연결 지점 보호도 검사한다.
 
 버전은 `native/Cargo.toml`에서 관리하고 `Cargo.lock`을 함께 갱신한다. 빌드 시 실행 파일에 버전이 포함된다. ZIP과 설치 파일은 기본적으로 이 버전으로 이름을 짓는다. 이전 버전 산출물이 섞이지 않도록 패키징 전에 새로 빌드한다.
 

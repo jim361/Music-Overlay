@@ -42,7 +42,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "..\dist\native\MusicSkinOverlay.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion; Check: CanInstallLicense
+; Never let an unconditional uninstall log entry remove an edited LICENSE.
+Source: "..\LICENSE"; DestDir: "{app}"; Flags: onlyifdoesntexist uninsneveruninstall; Check: CanInstallLicense; AfterInstall: MarkLicenseInstalled
 
 [Icons]
 Name: "{group}\{#AppName}"; Filename: "{app}\{#AppExeName}"
@@ -54,9 +55,11 @@ Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#AppName}}"; F
 [Code]
 const
   AppKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{5F76C95B-502C-4D82-B76C-65D22E2E35A1}_is1';
+  LicenseValue = 'InstalledLicensePath';
 var
   LegacyRoot: String;
   Retired: Integer;
+  LicenseOwned: Boolean;
 
 // Check every existing directory, including parents of {app}. Never follow
 // a junction or symlink into a different tree. Unknown paths fail closed.
@@ -90,17 +93,31 @@ end;
 
 function CanInstallLicense: Boolean;
 var
-  Path: String;
+  Dir: String;
+  Info: TFindRec;
 begin
-  Path := ExpandConstant('{app}\LICENSE');
-  Result := not FileExists(Path) and not DirExists(Path);
-  if Result then exit;
-  try
-    if PlainFile(Path, {#FileSize(SourcePath + "..\LICENSE")}) then
-      Result := CompareText(GetSHA256OfFile(Path), '{#LicenseDigest}') = 0;
-  except
+  // Setup can evaluate Check before creating the application directory.
+  Dir := ExpandConstant('{app}');
+  Result := not DirExists(Dir) or OrdinaryDirectory(Dir);
+  if not Result then exit;
+  // Even a byte-identical pre-existing file belongs to its original owner.
+  if FindFirst(AddBackslash(Dir) + 'LICENSE', Info) then begin
+    FindClose(Info);
     Result := False;
   end;
+end;
+
+procedure MarkLicenseInstalled;
+begin
+  LicenseOwned := True;
+end;
+
+function HasInstalledLicense: Boolean;
+var
+  Recorded: String;
+begin
+  Result := RegQueryStringValue(HKLM64, AppKey, LicenseValue, Recorded) and
+    (CompareText(Recorded, ExpandConstant('{app}\LICENSE')) = 0);
 end;
 
 function PreviousLegacyRoot: String;
@@ -113,13 +130,28 @@ begin
   // into a directory containing somebody else's _internal must leave it alone.
   if not RegQueryStringValue(HKLM64, AppKey, 'InstallLocation', Previous) then exit;
   if CompareText(RemoveBackslashUnlessRoot(Previous), Dir) <> 0 then exit;
-  Root := AddBackslash(Dir) + '_internal';
-  if not OrdinaryDirectory(Root) then exit;
   if not RegQueryStringValue(HKLM64, AppKey, 'DisplayVersion', Version) then exit;
-  // An earlier native installer might have replaced the EXE and retained Python.
-  if (CompareText(Version, 'v0.3.0') = 0) or (CompareText(Version, '0.3.0') = 0) or
-      (FileExists(Root + '\python312.dll') and FileExists(Root + '\base_library.zip')) then
-    Result := Root;
+  if (CompareText(Version, 'v0.3.0') <> 0) and (CompareText(Version, '0.3.0') <> 0) then exit;
+  Root := AddBackslash(Dir) + '_internal';
+  if OrdinaryDirectory(Root) then Result := Root;
+end;
+
+function DeleteUnchangedFile(const Path: String; Size: Integer; const Digest: String): Boolean;
+var
+  Dir: String;
+begin
+  Result := False;
+  Dir := ExtractFileDir(Path);
+  try
+    if not OrdinaryDirectory(Dir) then exit;
+    if not PlainFile(Path, Size) then exit;
+    if CompareText(GetSHA256OfFile(Path), Digest) <> 0 then exit;
+    if not OrdinaryDirectory(Dir) or not PlainFile(Path, Size) then exit;
+    Result := DeleteFile(Path);
+    if not Result then Log('Kept an unavailable file: ' + Path);
+  except
+    Log('Skipped file: ' + Path + ' (' + GetExceptionMessage + ')');
+  end;
 end;
 
 procedure RetireFile(const Relative: String; Size: Integer; const Digest: String);
@@ -127,16 +159,9 @@ var
   Path, Dir: String;
 begin
   Path := LegacyRoot + '\' + Relative;
+  if not DeleteUnchangedFile(Path, Size, Digest) then exit;
   Dir := ExtractFileDir(Path);
   try
-    if not OrdinaryDirectory(Dir) then exit;
-    if not PlainFile(Path, Size) then exit;
-    if CompareText(GetSHA256OfFile(Path), Digest) <> 0 then exit;
-    if not OrdinaryDirectory(Dir) or not PlainFile(Path, Size) then exit;
-    if not DeleteFile(Path) then begin
-      Log('Kept an unavailable legacy file: ' + Relative);
-      exit;
-    end;
     Retired := Retired + 1;
     // Only try parents of files we actually removed. RemoveDir requires an
     // empty directory. Stop at _internal, never remove the installation root.
@@ -152,8 +177,18 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 begin
-  if CurStep = ssInstall then
+  if CurStep = ssInstall then begin
     LegacyRoot := PreviousLegacyRoot;
+    LicenseOwned := HasInstalledLicense;
+  end;
+  // Setup replaces the uninstall registration. Carry ownership across repairs
+  // only for the same path, or record a new file after a successful copy.
+  if CurStep = ssPostInstall then begin
+    if LicenseOwned then
+      RegWriteStringValue(HKLM64, AppKey, LicenseValue, ExpandConstant('{app}\LICENSE'))
+    else
+      RegDeleteValue(HKLM64, AppKey, LicenseValue);
+  end;
   if (CurStep = ssDone) and (LegacyRoot <> '') then begin
     #include "legacy-v0.3.0.iss"
     Log(Format('Removed %d unchanged v0.3.0 support files.', [Retired]));
@@ -164,6 +199,9 @@ procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Cmd: String;
 begin
+  if (CurUninstallStep = usUninstall) and HasInstalledLicense then
+    DeleteUnchangedFile(ExpandConstant('{app}\LICENSE'),
+      {#FileSize(SourcePath + "..\LICENSE")}, '{#LicenseDigest}');
   if (CurUninstallStep = usUninstall) and
      RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'MusicSkinOverlay', Cmd) and
      (CompareText(Cmd, '"' + ExpandConstant('{app}\{#AppExeName}') + '"') = 0) then

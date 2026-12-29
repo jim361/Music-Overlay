@@ -8,6 +8,7 @@ if ($env:GITHUB_ACTIONS -ne 'true' -or $env:QA_RUNNER -ne 'github-hosted' -or
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $setup = Get-Item -LiteralPath "$root\artifacts\MusicOverlaySetup-$env:VERSION-win-x64.exe"
 $original = Get-FileHash -LiteralPath "$root\dist\native\MusicSkinOverlay.exe"
+$licenseHash = (Get-FileHash -LiteralPath "$root\LICENSE").Hash
 $work = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ("overlay-" + [guid]::NewGuid()))
 $target = Join-Path $work.FullName '테스트 Music Overlay'
 $app = Join-Path $target 'MusicSkinOverlay.exe'
@@ -53,10 +54,14 @@ function Assert-PreservedFiles([hashtable]$Expected) {
     }
 }
 
+$license = Join-Path $target 'LICENSE'
 Invoke-OverlayProcess $setup.FullName $install
 Test-InstalledOverlay
+Assert-PreservedFiles @{ $license = $licenseHash }
+Invoke-OverlayProcess $setup.FullName $silent
+Assert-PreservedFiles @{ $license = $licenseHash }
 Test-OverlayRemoval
-Write-Host 'New install, installed EXE probe and removal passed'
+Write-Host 'New install, installed EXE probe, repair and removal of original LICENSE passed'
 
 # Pin the project's own published v0.3.0 installer and verify it before execution.
 $old = Join-Path $work.FullName 'legacy.exe'
@@ -135,13 +140,20 @@ $copy = Join-Path $internal 'themes\내 테마.json'
 Copy-Item -LiteralPath "$internal\themes\minimal.json" -Destination $copy
 $local = Join-Path $target 'settings.local.json'
 Set-Content -LiteralPath $local -Value '{"custom":"local"}'
-$license = Join-Path $target 'LICENSE'
 Set-Content -LiteralPath $license -Value 'Owner notes'
 $extra = Join-Path $internal 'user data\app_icon.svg'
 New-Item -ItemType Directory -Path (Split-Path -Parent $extra) | Out-Null
 Copy-Item -LiteralPath "$samples\app_icon.svg" -Destination $extra
 $locked = Join-Path $internal 'assets\app_icon.ico'
-foreach ($path in $edited, $copy, $local, $license, $extra, $locked) {
+# Exercise a real manifest path while cleanup is active. Both the upgrade and
+# the replacement uninstall log must leave the junction and its target alone.
+$junction = Join-Path $internal 'PySide6\plugins\iconengines'
+$external = Join-Path $work.FullName 'outside'
+Move-Item -LiteralPath $junction -Destination $external
+New-Item -ItemType Junction -Path $junction -Target $external | Out-Null
+$outside = Join-Path $external 'qsvgicon.dll'
+$linked = Join-Path $junction 'qsvgicon.dll'
+foreach ($path in $edited, $copy, $local, $license, $extra, $locked, $outside, $linked) {
     $keep[$path] = (Get-FileHash -LiteralPath $path).Hash
 }
 $stream = [IO.File]::Open($locked, 'Open', 'Read', 'None')
@@ -153,33 +165,46 @@ try {
 Test-InstalledOverlay
 Assert-PreservedFiles $keep
 $remaining = @($oldFiles | Where-Object { Test-Path -LiteralPath $_.FullName })
-if ($remaining.Count -ne 2) { throw "Expected only the edited and locked files, got $($remaining.Count)" }
+if ($remaining.Count -ne 3) { throw "Expected only the edited, locked and linked files, got $($remaining.Count)" }
 Test-OverlayRemoval -KeepFiles
 Assert-PreservedFiles $keep
-Write-Host "219 unchanged files removed. Edited theme, locked file, additions and both profiles preserved after upgrade and uninstall."
+if ((Get-Item -LiteralPath $junction).LinkType -ne 'Junction') { throw 'Lost legacy junction' }
+Write-Host '218 unchanged files removed. Edited theme, locked file, junction, additions and both profiles preserved after upgrade and uninstall.'
 
-# A fresh install has no matching registration, even if the folder has Python
-# files. Reinstall over the resulting native + legacy layout to test repair.
+# The real v0.3.0 hashes prove content, not ownership. A native reinstall
+# must not claim the files that already existed before the first install.
 $target = Join-Path $work.FullName 'second install'
 $app = Join-Path $target 'MusicSkinOverlay.exe'
 $internal = New-Item -ItemType Directory -Path (Join-Path $target '_internal') -Force
-$external = New-Item -ItemType Directory -Path (Join-Path $work.FullName 'outside')
-Copy-Item -LiteralPath "$samples\app_icon.svg" -Destination $external.FullName
-$outside = Join-Path $external.FullName 'app_icon.svg'
-$keep[$outside] = (Get-FileHash -LiteralPath $outside).Hash
-New-Item -ItemType Junction -Path "$internal\assets" -Target $external.FullName | Out-Null
-$markers = @('python312.dll','base_library.zip')
-foreach ($name in $markers) { Copy-Item -LiteralPath "$samples\$name" -Destination $internal.FullName }
+$license = Join-Path $target 'LICENSE'
+Copy-Item -LiteralPath "$root\LICENSE" -Destination $license
+$keep[$license] = $licenseHash
+foreach ($name in 'python312.dll', 'base_library.zip') {
+    $path = Join-Path $internal.FullName $name
+    Copy-Item -LiteralPath "$samples\$name" -Destination $path
+    $keep[$path] = (Get-FileHash -LiteralPath $path).Hash
+}
 Invoke-OverlayProcess $setup.FullName ($silent + ('/DIR="' + $target + '"'))
 Test-InstalledOverlay
-foreach ($name in $markers) {
-    if (!(Test-Path -LiteralPath "$internal\$name")) { throw 'Clean install removed unowned files' }
-}
+Assert-PreservedFiles $keep
 Invoke-OverlayProcess $setup.FullName $silent
 Test-InstalledOverlay
-foreach ($name in $markers) {
-    if (Test-Path -LiteralPath "$internal\$name") { throw 'Repair missed stale Python files' }
-}
+Assert-PreservedFiles $keep
 Test-OverlayRemoval -KeepFiles
 Assert-PreservedFiles $keep
-Write-Host 'Fresh install, native repair and junction isolation passed'
+Write-Host 'Pre-existing Python files and identical LICENSE preserved through install, repair and removal'
+
+# Change one byte after a fresh install so a size-only uninstall check fails.
+$target = Join-Path $work.FullName 'edited license'
+$app = Join-Path $target 'MusicSkinOverlay.exe'
+$license = Join-Path $target 'LICENSE'
+Invoke-OverlayProcess $setup.FullName ($silent + ('/DIR="' + $target + '"'))
+Test-InstalledOverlay
+Assert-PreservedFiles @{ $license = $licenseHash }
+$licenseBytes = [IO.File]::ReadAllBytes($license)
+$licenseBytes[0] = $licenseBytes[0] -bxor 1
+[IO.File]::WriteAllBytes($license, $licenseBytes)
+$keep[$license] = (Get-FileHash -LiteralPath $license).Hash
+Test-OverlayRemoval -KeepFiles
+Assert-PreservedFiles $keep
+Write-Host 'Same-size edit to installed LICENSE preserved on removal'
