@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="462" viewBox="0 0 960 462" xml:lang="ko" role="img" aria-labelledby="title desc">
+  <title id="title">미디어 세션과 활성 창에서 오버레이까지</title>
+  <desc id="desc">미디어 워커가 가져온 곡 정보와 활성 게임 설정을 결합해 카드를 그린 뒤 Win32 투명 창에 표시</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".85"><stop stop-color="#0a1127"/><stop offset="1" stop-color="#17234a"/></linearGradient>
+    <linearGradient id="ice"><stop stop-color="#8297ea"/><stop offset="1" stop-color="#b6cbff"/></linearGradient>
+    <linearGradient id="sun"><stop stop-color="#ff9952"/><stop offset="1" stop-color="#ffda57"/></linearGradient>
+  </defs>
+  <rect width="960" height="462" rx="22" fill="url(#bg)"/>
+  <g font-family="'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans CJK KR', Arial, sans-serif" fill="#f3f6ff">
+
+    <g fill="none" stroke="#9eb5f9" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M294 83h45m-9-8 9 8-9 8M294 225h45m-9-8 9 8-9 8"/>
+      <path d="M611 83h14q12 0 12 12v118q0 12-12 12h-14M637 154h20m-9-8 9 8-9 8"/>
+    </g>
+    <circle cx="637" cy="154" r="5.5" fill="#a9bdfd"/>
+    <g fill="none" stroke="#ffcc55" stroke-width="3.2" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M797 205v113m-8-9 8 9 8-9M666 379h-45m9-8-9 8 9 8M349 379h-45m9-8-9 8 9 8"/>
+    </g>
+    <g transform="translate(32 32)">
+      <rect width="262" height="102" rx="16" fill="#111e40" stroke="#405681" stroke-width="1.6"/>
+      <path transform="translate(21 35)" d="M12 26V8l18-4v18M12 14l18-4M12 26c0 6-11 8-11 2 0-5 11-8 11-2M30 22c0 6-11 8-11 2 0-5 11-8 11-2" fill="none" stroke="#a8c1ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="70" y="46" font-size="23" font-weight="700" fill="#f4f7ff">미디어 세션</text>
+      <text x="70" y="75" font-size="19" font-family="Consolas, 'Liberation Mono', monospace" fill="#b9ceff">GSMTC</text>
+    </g>
+    <g transform="translate(32 174)">
+      <rect width="262" height="102" rx="16" fill="#111e40" stroke="#405681" stroke-width="1.6"/>
+      <path transform="translate(21 35)" d="M4 5h24a2 2 0 0 1 2 2v18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2ZM3 12h26M7 8.5h.1M11 8.5h.1M15 8.5h.1" fill="none" stroke="#a8c1ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="70" y="46" font-size="23" font-weight="700" fill="#f4f7ff">활성 창</text>
+      <text x="70" y="75" font-size="19" font-family="Consolas, 'Liberation Mono', monospace" fill="#b9ceff">foreground.rs</text>
+    </g>
+    <g transform="translate(349 32)">
+      <rect width="262" height="102" rx="16" fill="#1c2b55" stroke="#4e649c" stroke-width="1.6"/>
+      <path transform="translate(21 35)" d="M2 13v7M9 8v17M16 2v29M23 11v11M30 6v20" fill="none" stroke="#a8c1ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="70" y="46" font-size="23" font-weight="700" fill="#f4f7ff">곡 정보 수집</text>
+      <text x="70" y="75" font-size="19" font-family="Consolas, 'Liberation Mono', monospace" fill="#b9ceff">media.rs</text>
+    </g>
+    <g transform="translate(349 174)">
+      <rect width="262" height="102" rx="16" fill="#1c2b55" stroke="#4e649c" stroke-width="1.6"/>
+      <path transform="translate(21 35)" d="M3 6h15m6 0h5M3 16h4m6 0h16M3 26h13m6 0h7M18 6a3 3 0 1 0 6 0 3 3 0 1 0-6 0m-11 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0m9 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0" fill="none" stroke="#a8c1ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="70" y="46" font-size="23" font-weight="700" fill="#f4f7ff">게임별 설정</text>
+      <text x="70" y="75" font-size="19" font-family="Consolas, 'Liberation Mono', monospace" fill="#b9ceff">profiles.rs</text>
+    </g>
+    <g transform="translate(666 103)">
+      <rect width="262" height="102" rx="16" fill="#302c39" stroke="#dc9f49" stroke-width="1.6"/>
+      <path transform="translate(21 35)" d="M1 9l15-7 15 7-15 7-15-7Zm1 7 14 7 14-7M2 23l14 7 14-7" fill="none" stroke="#ffcf56" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="70" y="46" font-size="23" font-weight="700" fill="#f4f7ff">표시 상태 결정</text>
+      <text x="70" y="75" font-size="19" font-family="Consolas, 'Liberation Mono', monospace" fill="#ffda84">desktop.rs</text>
+    </g>
+    <g transform="translate(666 328)">
+      <rect width="262" height="102" rx="16" fill="#1c2b55" stroke="#4e649c" stroke-width="1.6"/>
+      <path transform="translate(21 35)" d="M3 3h26v26H3zM3 23l8-8 6 6 4-4 8 8M23 10a3 3 0 1 0-6 0 3 3 0 1 0 6 0" fill="none" stroke="#ffcf56" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="70" y="46" font-size="23" font-weight="700" fill="#f4f7ff">카드 그리기</text>
+      <text x="70" y="75" font-size="19" font-family="Consolas, 'Liberation Mono', monospace" fill="#ffda84">render.rs</text>
+    </g>
+    <g transform="translate(349 328)">
+      <rect width="262" height="102" rx="16" fill="#1c2b55" stroke="#4e649c" stroke-width="1.6"/>
+      <path transform="translate(21 35)" d="M10 24H3V3h21v7M10 10h20v20H10zM15 20h10M21 16l4 4-4 4" fill="none" stroke="#ffcf56" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="70" y="46" font-size="23" font-weight="700" fill="#f4f7ff">투명 창 갱신</text>
+      <text x="70" y="75" font-size="19" font-family="Consolas, 'Liberation Mono', monospace" fill="#ffda84">shell.rs</text>
+    </g>
+    <g transform="translate(32 328)">
+      <rect width="262" height="102" rx="16" fill="#ffcf56" stroke="#ffe39d" stroke-width="1.6"/>
+      <path transform="translate(21 35)" d="M4 4h24q2 0 2 2v15q0 2-2 2H4q-2 0-2-2V6q0-2 2-2ZM16 23v6M10 29h12M8 14h3l3-5 4 9 3-5h3" fill="none" stroke="#182042" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <text x="70" y="46" font-size="23" font-weight="700" fill="#111938">화면에 표시</text>
+      <text x="70" y="75" font-size="19" font-family="Consolas, 'Liberation Mono', monospace" fill="#42352b">Win32</text>
+    </g>
+  </g>
+</svg>

@@ -1,42 +1,79 @@
-# Music Overlay
+<p align="center">
+  <img src="docs/portfolio/logo.svg" height="40" width="40" alt="Music Overlay" align="middle" />
+  &nbsp; <a href="https://github.com/jim361"><strong>jim361</strong></a> &nbsp;·&nbsp; 개인 프로젝트 &nbsp;·&nbsp; Windows x64 &nbsp;·&nbsp; Rust + Win32
+  &nbsp;&nbsp; <strong>한국어</strong> &nbsp; / &nbsp; <a href="docs/portfolio/README.en.md">English</a>
+</p>
 
-Windows에서 게임이나 작업 화면 위에 현재 곡을 띄웁니다. Spotify와 브라우저가 Windows에 전달한 곡 정보를 읽으며 로그인이나 별도 플러그인이 필요 없습니다.
+<h1 align="center"><img src="docs/portfolio/banner.png" width="100%" alt="Music Overlay" /></h1>
 
-A native Windows now-playing card for borderless games and desktop work. It uses Windows media sessions and leaves playback controls to the player.
+**Alt+Tab 없이 게임 화면 위에서 확인하는 곡 제목과 앨범 아트**
 
-![표지와 현재 곡을 표시한 예시](docs/images/artwork.png)
+[Rust 소스](https://github.com/jim361/Music-Overlay/tree/develop/v0.7/native) · [사용 가이드](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/README.ko.md) · [성능 측정](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/VALIDATION.md) · [Windows 빌드](https://github.com/jim361/Music-Overlay/actions/runs/52282249680)
 
-[한국어 사용법](README.ko.md) · [English guide](README.en.md) · [개발 현황](docs/ROADMAP.md) · [빌드와 검증](docs/RELEASE.md)
+> **개발 버전** [v0.7.1](https://github.com/jim361/Music-Overlay/tree/develop/v0.7) · Rust + Win32　 **공개 배포본** [v0.3.0](https://github.com/jim361/Music-Overlay/releases/tag/v0.3.0) · Python + PySide6
 
-## v0.7.1
+## 게임 중에는 5초만, 데스크톱에서는 계속
 
-이번 안정화 버전은 VC 런타임을 실행 파일에 포함합니다. 기본 프리셋을 선택할 때 언어와 소스를 유지하고, 표지 지연과 게임 전환에 따른 시간 표시 문제를 수정했습니다. [파트별 검증 기록](docs/STAGE-12.md)을 확인하세요.
+| 실제 렌더링 예시 | 프리셋별 동작 |
+| --- | --- |
+| <img src="docs/portfolio/gaming.png" width="336" alt="투명 배경에 외곽선을 넣은 제목과 가수, 앨범" /> | **Gaming**<br>곡이 바뀔 때 오른쪽 위에 5초간 표시<br>위치 잠금과 클릭 통과로 게임 조작 유지 |
+| <img src="docs/portfolio/desktop.png" width="336" alt="표지와 재생 시간, 진행률을 포함한 전체 카드" /> | **Desktop**<br>표지, 곡명, 가수, 앨범, 재생 시간을 상시 표시<br>드래그로 카드 위치 조정 |
+| <img src="docs/portfolio/minimal.png" width="336" alt="표지와 제목만 남긴 작은 카드" /> | **Minimal**<br>재생 중에만 표지와 곡명 표시<br>일시정지 시 자동 숨김 |
 
-This build includes the VC runtime, preserves the current language and source when choosing built-in presets, and keeps playback time and notification deadlines stable across artwork updates and game switches.
+*세 예시 모두 앱의 Rust 렌더러로 생성 · 가상 곡 `DEMO TRACK 01`과 전용 표지 사용*
 
-v0.3.0 설치본을 업데이트하려면 앱을 종료하고 같은 위치에 새 버전을 설치하세요. 설치 프로그램이 원본과 일치하는 구버전 지원 파일을 정리합니다. [설정과 사용자 파일 보존 기준](docs/STAGE-14.md)을 확인하세요.
+- **밝은 게임 배경** — 글자색에 맞춰 줄마다 흰색 또는 검은색 외곽선 적용. 두께, 그림자, 정렬 직접 조절
+- **여러 플레이어** — Spotify와 브라우저 중 원하는 세션 고정. 세션 종료 시 자동 선택으로 복귀
+- **게임별 설정** — 활성 게임에 따라 프리셋 전환 또는 카드 숨김. 게임을 벗어나면 기존 설정 복원
 
-To upgrade v0.3.0, exit the overlay and install to the same folder. Setup removes matching legacy support files and keeps settings, edited themes and personal files.
+## 미디어 세션에서 화면까지
 
-**설정 → 게임**에서 실행 파일별로 프리셋이나 숨김을 지정할 수 있습니다. 자동 전환은 기본적으로 꺼져 있습니다. **설정 → 미디어**에서 앱 우선순위와 제외 목록을 지정하고, 트레이의 **세션 고정**으로 원하는 곡을 선택하세요.
+![Windows 미디어 세션과 활성 창 정보를 결합해 카드를 그리고 Win32 투명 창으로 표시하는 과정](docs/portfolio/architecture.ko.svg)
 
-Use **Settings → Games** to switch presets or hide the card when a game has focus. This is off by default. **Settings → Media** controls automatic selection. **Pin session** in the tray follows one Windows media session until it closes.
+- **곡 정보 수집** — [미디어 전용 스레드](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/native/src/media.rs)에서 Windows 미디어 세션(GSMTC)의 곡 정보와 대표 이미지 조회. UI에는 최신 결과 한 건만 전달
+- **표시 상태 결정** — [활성 게임 규칙](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/native/src/profiles.rs)과 [재생 상태](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/native/src/playback.rs)를 조합해 카드의 모양과 표시 시간 결정
+- **화면 출력** — [카드 렌더러](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/native/src/render.rs)에서 만든 프레임을 [Win32 투명 창](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/native/src/shell.rs)에 출력. 창 모드와 테두리 없는 전체 화면 지원, 게임 프로세스에 코드 주입 없음
 
-- **Gaming** shows a short, click-through notification on a track change.
-- **Desktop** keeps the full card visible.
-- **Minimal** shows the cover and title while music is playing.
+## Rust 전환 전후의 메모리 사용량
 
-Open the tray menu to switch presets or change settings. **Ctrl+Alt+O** toggles the overlay. Launching the app again opens settings.
+- **목표** — 게임 내내 켜 두는 앱의 상주 메모리 절감
+- **접근** — Python과 PySide6로 만든 미디어 처리부와 UI를 Rust와 Win32로 재구현
+- **숨김 실행 결과** — v0.3.0과 v0.5.0 비교 시 전용 작업 집합 중앙값 **37.04 → 2.80 MiB** (92.4% 감소)
 
-[GitHub Releases](https://github.com/jim361/Music-Overlay/releases) lists published builds. Check the version before downloading. The instructions here describe the Rust version in this branch. The v0.3.0 release uses Python and PySide6.
+![v0.3.0에서 v0.5.0으로 전환 시 전용 작업 집합 중앙값 37.04에서 2.80 MiB로 92.4% 감소, 전체 작업 집합 79.23에서 22.11 MiB로 72.1% 감소](docs/portfolio/memory.ko.svg)
 
-## Build on Windows x64
+- **전용 작업 집합** — 앱만 사용하는 물리 메모리. 공유 페이지까지 포함한 값은 전체 작업 집합
+- **[비교 조건](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/VALIDATION.md)** — 같은 PC에서 창을 숨기고 실제 미디어에 연결. 빌드별 21초씩 1회 실행, 4~20초에 수집한 17개 표본의 중앙값
+- **해석 범위** — Qt 오프스크린과 Rust `--probe`의 실행 조건 차이, 곡과 세션 수 미고정. 게임 중 메모리는 별도 검증 대상
+- **[v0.7.1 별도 측정](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/STAGE-13.md)** — 포터블 빌드 8분 숨김 실행, 전용 작업 집합 중앙값 **2.55 MiB** (477개 표본)
 
-Install stable Rust for MSVC, Visual Studio C++ build tools and the Windows SDK. From PowerShell at the repository root, run
+## 문제 해결과 검증
+
+### 다른 앱의 알림이 쌓일 때 사라지던 곡 정보
+
+- **재현** — 250ms 걸리는 곡 조회 도중 100ms마다 세션 목록 변경 알림 발생. 조회가 매번 취소돼 약 7초 뒤 곡 정보 만료
+- **수정** — 목록을 다시 확인하는 신호와 현재 곡이 바뀌는 신호를 구분해 진행 중인 조회 유지
+- **[10초 모의 부하 검사](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/native/tests/media_burst.rs)** — 수정 전 완료 0건 → [수정 후 첫 실행](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/STAGE-10.md)에서 **34건 모두 완료**, 곡 정보 유지
+
+### 덮어쓰기 설치 후 남던 구버전 파일
+
+- **재현** — v0.3.0에서 업그레이드한 뒤 Python 지원 파일 **221개, 156.4 MiB** 잔존
+- **[설치 프로그램 수정](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/packaging/installer.iss)** — 상대 경로, 파일 크기, SHA-256이 기존 배포본과 일치하는 지원 파일만 삭제
+- **[Windows 설치 검사](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/STAGE-14.md)** — 기본 설치의 잔여 파일 **0개**. 수정한 테마와 잠긴 아이콘이 있는 경우 219개만 삭제. 기존 설정과 사용자 파일 보존 확인
+
+## 로컬에서 실행하기
+
+- **환경** — Windows x64, Git, PowerShell, Rust stable MSVC, Visual Studio C++ 빌드 도구, Windows SDK
+- **예시 곡으로 실행** — 개발 브랜치 빌드 후 설정 창 열기
 
 ```powershell
+git clone --branch develop/v0.7 https://github.com/jim361/Music-Overlay.git
+Set-Location Music-Overlay
 .\scripts\build_exe.ps1
-.\dist\native\MusicSkinOverlay.exe
+.\dist\native\MusicSkinOverlay.exe --dummy --open-settings
 ```
 
-The resulting EXE runs on its own. See [LICENSE](LICENSE) for the MIT license.
+- **실제 곡 표시** — 트레이 메뉴에서 종료 후 `MusicSkinOverlay.exe`를 옵션 없이 재실행
+- **표시 전환** — `Ctrl+Alt+O` 또는 트레이 아이콘 클릭
+
+[빌드와 테스트](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/RELEASE.md) · [개발 기록](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/ROADMAP.md) · [실사용 확인표](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/STAGE-13-MANUAL.ko.md) · [MIT License](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/LICENSE)

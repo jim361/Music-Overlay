@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-labelledby="title">
+  <title id="title">Music Overlay</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#101939"/><stop offset=".49" stop-color="#363270"/><stop offset=".73" stop-color="#ff805d"/>
+    </linearGradient>
+    <linearGradient id="disc" x2=".25" y2="1">
+      <stop stop-color="#ffef9e"/><stop offset=".56" stop-color="#ffca42"/><stop offset="1" stop-color="#ff813a"/>
+    </linearGradient>
+    <clipPath id="tile"><rect width="128" height="128" rx="30"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="128" height="128" fill="url(#sky)"/>
+    <path d="M23 22l1.7 6.3L31 30l-6.3 1.7L23 38l-1.7-6.3L15 30l6.3-1.7z" fill="#fff5de"/>
+    <circle cx="106" cy="23" r="1.8" fill="#ffdd7b"/>
+    <circle cx="70" cy="57" r="40" fill="url(#disc)"/>
+    <g stroke="#ffaf31" fill="none" stroke-width="1.6">
+      <circle cx="70" cy="57" r="34"/><circle cx="70" cy="57" r="29"/><circle cx="70" cy="57" r="24"/>
+    </g>
+    <circle cx="70" cy="57" r="13" fill="#ff803c"/><circle cx="70" cy="57" r="4" fill="#191838"/>
+    <path fill="#5c448b" d="M0 53l16 14 12-5 28 18 34-17 9 3 29-18v80H0z"/>
+    <path fill="#28265a" d="M0 65l22 12 19-7 17 8 9 1 28-19 9 5 24-10v73H0z"/>
+    <path fill="#0b1330" d="M0 71l27 8 12-3 26 10 28-12 6 2 29-10v62H0z"/>
+    <path d="M14 94h14m9-5v10m9-15v20m9-12v4m9-19v34m9-25v16m9-10v4m9-8v12m9-6h14" fill="none" stroke="#ffd04e" stroke-linecap="round" stroke-width="5.4"/>
+    <rect x="1" y="1" width="126" height="126" rx="29" fill="none" stroke="#8cb3ff" stroke-opacity=".2" stroke-width="2"/>
+  </g>
+</svg>

@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="384" viewBox="0 0 960 384" xml:lang="ko" role="img" aria-labelledby="title desc">
+  <title id="title">창을 숨긴 상태의 메모리 사용량</title>
+  <desc id="desc">Python v0.3.0과 Rust v0.5.0의 전용 작업 집합 37.04와 2.80 MiB, 전체 작업 집합 79.23과 22.11 MiB</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".85"><stop stop-color="#0a1127"/><stop offset="1" stop-color="#17234a"/></linearGradient>
+    <linearGradient id="ice"><stop stop-color="#8297ea"/><stop offset="1" stop-color="#b6cbff"/></linearGradient>
+    <linearGradient id="sun"><stop stop-color="#ff9952"/><stop offset="1" stop-color="#ffda57"/></linearGradient>
+  </defs>
+  <rect width="960" height="384" rx="22" fill="url(#bg)"/>
+  <g font-family="'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', 'Noto Sans CJK KR', Arial, sans-serif" fill="#f3f6ff">
+
+    <rect x="35" y="32" width="15" height="15" rx="4" fill="#a5bbff"/>
+    <text x="61" y="47" font-size="21" font-weight="600">Python + PySide6 · v0.3.0</text>
+    <rect x="350" y="32" width="15" height="15" rx="4" fill="#ffca49"/>
+    <text x="376" y="47" font-size="21" font-weight="600">Rust + Win32 · v0.5.0</text>
+    <text x="925" y="47" font-size="20" text-anchor="end" fill="#c2cde9">창 숨김 · 중앙값 (MiB)</text>
+    <path stroke="#344064" d="M35 76H925M35 207H925"/>
+    <path stroke="#8394ba" d="M255 95V325" />
+    <text x="255" y="357" text-anchor="middle" fill="#bfcae9" font-size="20">0</text>
+    <path stroke="#3b4970" d="M400 95V325" stroke-dasharray="3 5"/>
+    <text x="400" y="357" text-anchor="middle" fill="#bfcae9" font-size="20">20</text>
+    <path stroke="#3b4970" d="M545 95V325" stroke-dasharray="3 5"/>
+    <text x="545" y="357" text-anchor="middle" fill="#bfcae9" font-size="20">40</text>
+    <path stroke="#3b4970" d="M690 95V325" stroke-dasharray="3 5"/>
+    <text x="690" y="357" text-anchor="middle" fill="#bfcae9" font-size="20">60</text>
+    <path stroke="#3b4970" d="M835 95V325" stroke-dasharray="3 5"/>
+    <text x="835" y="357" text-anchor="middle" fill="#bfcae9" font-size="20">80</text>
+    <text x="35" y="132" font-size="22" font-weight="600">전용 작업 집합</text>
+    <text x="33" y="176" font-size="36" fill="#ffd053" font-weight="700">−92.4%</text>
+    <rect x="255" y="108" width="268.540" height="26" rx="4" fill="url(#ice)"/>
+    <text x="535.54" y="129" font-size="23" font-weight="700" fill="#ced9ff">37.04</text>
+    <rect x="255" y="152" width="20.300" height="26" rx="4" fill="url(#sun)"/>
+    <text x="287.3" y="173" font-size="23" font-weight="700" fill="#ffd65e">2.80</text>
+    <text x="35" y="262" font-size="22" font-weight="600">전체 작업 집합</text>
+    <text x="33" y="306" font-size="36" fill="#ffd053" font-weight="700">−72.1%</text>
+    <rect x="255" y="238" width="574.418" height="26" rx="4" fill="url(#ice)"/>
+    <text x="841.418" y="259" font-size="23" font-weight="700" fill="#ced9ff">79.23</text>
+    <rect x="255" y="282" width="160.297" height="26" rx="4" fill="url(#sun)"/>
+    <text x="427.297" y="303" font-size="23" font-weight="700" fill="#ffd65e">22.11</text>
+  </g>
+</svg>
