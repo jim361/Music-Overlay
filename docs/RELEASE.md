@@ -16,6 +16,8 @@
 
 `test_release.ps1`은 EXE와 설치본의 제품 버전, ZIP 항목 수와 각 파일의 SHA-256 일치를 검사한다. 설치 프로그램은 실행하지 않는다. 개발 브랜치의 CI에서는 `-Version dev-<커밋 해시>`를 전달한다. 설치 파일명과 별도로 제품 버전은 Cargo.toml의 값을 사용한다.
 
+[파트 16](STAGE-16.md)부터 포터블 한영 설명서의 인라인 링크도 ZIP 내부에서 검사한다. 언어 간 이동은 ZIP에 포함된 파일명으로, 빌드 안내는 두 문서 모두 같은 GitHub 커밋의 `docs/RELEASE.md`로 연결한다. 새 버전에서 주소를 변경할 때는 대상 커밋의 GitHub 문서도 직접 확인한다. 패키지 검사에서는 네트워크에 접속하지 않는다.
+
 `native-env.ps1`은 프로젝트 전용 `.tools\cargo`가 있으면 현재 PowerShell에서만 사용한다. 없으면 기존 PATH를 유지한다. 최초 빌드에서 Cargo가 종속성을 받는다. 이후 `build_exe.ps1 -Offline`으로 캐시를 사용할 수 있다. `ISCC.exe`는 프로젝트의 `.tools\inno`, PATH, Program Files의 Inno Setup 6 순서로 찾는다. CI는 [Inno Setup 6.7.4](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_4)의 해시를 확인한 다음 [포터블 옵션](https://jrsoftware.org/inno-setup/documentation/topic_technotes.htm)으로 준비한다.
 
 - `dist\native\MusicSkinOverlay.exe`는 단독 실행 파일이다.

@@ -54,4 +54,4 @@ Settings live in `%LOCALAPPDATA%\Music Skin Overlay\native.json`. The first run 
 
 Use windowed or borderless mode. Exclusive fullscreen may hide the overlay. If nothing appears, choose Desktop and Auto, then refresh. Your player must publish a Windows media session. YouTube Music web and PWA compatibility still need independent testing.
 
-From the source repository, run `scripts\build_exe.ps1` and then `dist\native\MusicSkinOverlay.exe --dummy --open-settings` for a demo. See [Build and test notes](docs/RELEASE.md).
+From the source repository, run `scripts\build_exe.ps1` and then `dist\native\MusicSkinOverlay.exe --dummy --open-settings` for a demo. See the [build and test notes on GitHub](https://github.com/jim361/Music-Overlay/blob/ca5838ae861ed41f746191dddb3cf7faeb4cb50c/docs/RELEASE.md).

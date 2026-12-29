@@ -67,4 +67,4 @@
 
 곡이 보이지 않으면 트레이에서 Desktop을 선택하고 소스를 자동으로 바꾼 뒤 새로고침하세요. 브라우저가 Windows에 곡 정보를 전달해야 표시할 수 있습니다. YouTube Music 웹과 PWA는 별도 호환성 검증이 남아 있습니다.
 
-개발자는 저장소에서 `scripts\build_exe.ps1`을 실행한 뒤 `dist\native\MusicSkinOverlay.exe --dummy --open-settings`로 예시 곡을 확인할 수 있습니다. [개발·검증 문서](docs/RELEASE.md)는 소스 저장소에 있습니다.
+개발자는 저장소에서 `scripts\build_exe.ps1`을 실행한 뒤 `dist\native\MusicSkinOverlay.exe --dummy --open-settings`로 예시 곡을 확인할 수 있습니다. 자세한 절차는 [GitHub의 빌드·검증 문서](https://github.com/jim361/Music-Overlay/blob/ca5838ae861ed41f746191dddb3cf7faeb4cb50c/docs/RELEASE.md)를 참고하세요.
