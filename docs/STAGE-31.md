@@ -34,5 +34,7 @@ cargo test --locked --offline --manifest-path native/Cargo.toml --test lifecycle
 ```
 
 - 로컬 Rust 기본 145건, 별도 임시 프로필 EXE 4건, 관찰 자료 분석 7건 통과. 실제 정식판과 후보판의 설정 창 왕복 포함
+- 환경별 검사 17건 중 16건 통과. 위 EXE 검사 4건 포함. 전역 키 충돌·해제, 미리보기 이미지 생성, GDI 정리와 실제 미디어 연결 확인. 10초 부하에서 250ms 읽기 34건 모두 완료. Spotify와 Chrome을 함께 사용하는 실세션 전환 1건은 세션 부족으로 미검증
+- 한글 경로에 ZIP을 풀어 EXE 해시 일치 및 임시 프로필 검사 4건 재확인. 두 사용 설명서의 빌드 링크를 [후보판 절차](https://github.com/jim361/Music-Overlay/blob/79511f73e329da15053390b3bb37940769f79588/docs/RELEASE.md)로 변경. 해당 GitHub 문서와 로컬 원본의 Git 객체 일치 확인
 - [바탕화면 복사](../scripts/copy_desktop.ps1)는 작업 폴더별 첫 빌드에서 `-Desktop`으로 선택. 이후 같은 이름의 파일 한 개만 갱신. [임시 폴더 검사](../scripts/test_desktop_copy.ps1)에서 최초 복사·동일 파일 유지·외부 수정 보호·이전 빌드 교체 확인
 - [한국어](../README.ko.md)와 [영어](../README.en.md) 가이드에 설정 백업 위치와 구버전 재저장 주의사항 추가. 코드 서명 없는 개발 빌드이므로 실사용 테스트는 기존 앱을 종료한 뒤 포터블 한 개만 실행 권장
