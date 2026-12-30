@@ -1,4 +1,4 @@
-# Music Overlay v0.8.0 development build
+# Music Overlay v0.8.0 release candidate
 
 These instructions cover the development branch. The public release is [v0.7.1](https://github.com/jim361/Music-Overlay/releases/tag/v0.7.1).
 
@@ -19,6 +19,15 @@ Start Spotify or play media in a browser. Right-click the card or tray icon to o
 | Gaming | A five-second notification in the upper right with a transparent background, a white title and a 1.5 px black outline. Locked and click-through. |
 | Desktop | A persistent card with artwork, title, artist, album, time and progress |
 | Minimal | Cover and title while playing |
+
+## Upgrading from v0.7.1 or v0.3.0
+
+1. Quit the existing overlay from its tray menu. To keep a separate backup, copy the `%LOCALAPPDATA%\Music Skin Overlay` folder before testing.
+2. Install over the previous installation or extract the portable ZIP to a new folder. Both editions share the same settings.
+3. Existing v0.7.1 presets, game rules, positions and Ctrl+Alt+O remain available. The replay shortcut starts unassigned. Following the game monitor is optional for each rule.
+4. Migration from v0.3.0 preserves `settings.json`. The installer cleans up unchanged legacy support files. Portable folders are left alone.
+
+Saving your settings with an older release can discard the new shortcut and monitor preferences.
 
 ## Game rules
 

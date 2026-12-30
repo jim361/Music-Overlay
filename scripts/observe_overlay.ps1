@@ -36,8 +36,12 @@ try {
     $lastCpu = 0
     $next = 0
     while ($true) {
-        $delay = [int][math]::Ceiling(1000 * ($next - $watch.Elapsed.TotalSeconds))
-        if ($delay -gt 0 -and $app.WaitForExit($delay)) { throw 'Overlay closed. Partial CSV saved.' }
+        # WaitForExit can time out just before a boundary. Sampling then would
+        # schedule the same boundary twice, sometimes with identical CSV times.
+        while ($watch.Elapsed.TotalSeconds -lt $next) {
+            $delay = [int][math]::Ceiling(1000 * ($next - $watch.Elapsed.TotalSeconds))
+            if ($delay -gt 0 -and $app.WaitForExit($delay)) { throw 'Overlay closed. Partial CSV saved.' }
+        }
         $app.Refresh()
         if ($app.HasExited) { throw 'Overlay closed. Partial CSV saved.' }
         $elapsed = $watch.Elapsed.TotalSeconds

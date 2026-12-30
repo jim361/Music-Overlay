@@ -139,6 +139,77 @@ fn packaged_v030_migration_keeps_original_and_prefers_native_after_save() {
 }
 
 #[test]
+#[ignore = "Checks a v0.7.1 profile in the packaged EXE, with optional original EXE round trip"]
+fn packaged_v071_profile_preserves_rules_and_visual_settings() {
+    let root = std::env::temp_dir().join(format!(
+        "overlay-071-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let dir = root.join("Music Skin Overlay");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("native.json");
+    let extra = dir.join("사용자 메모.txt");
+    fs::write(&path, include_bytes!("fixtures/v0.7.1-native.json")).unwrap();
+    fs::write(&extra, b"user file").unwrap();
+    let expected = Store::load(&path).unwrap();
+    assert_eq!(expected.active.x, -1570);
+    assert_eq!(expected.game_rules.len(), 3);
+    assert_eq!(expected.game_rules["example.exe"], "사용자 설정");
+    assert_eq!(expected.custom["사용자 설정"].margin, 27);
+    assert!(expected.media.sticky && expected.game_follow.is_empty());
+    assert_eq!(expected.shortcuts.toggle.unwrap().to_string(), "Ctrl+Alt+O");
+    assert!(expected.shortcuts.peek.is_none());
+
+    let edit = |exe: &std::ffi::OsStr, button: i32| {
+        let mut child = Command::new(exe)
+            .env("LOCALAPPDATA", &root)
+            .args(["--dummy", "--open-settings", "--exit-after", "15"])
+            .spawn()
+            .unwrap();
+        wait_for(|| unsafe {
+            let dlg = window(&child, w!("#32770"));
+            !dlg.is_null() && IsWindowVisible(dlg) != 0 && !GetDlgItem(dlg, 93).is_null()
+        });
+        let dlg = window(&child, w!("#32770"));
+        let card = window(&child, w!("MusicOverlayNativeCard"));
+        assert_eq!(
+            unsafe { SendMessageW(GetDlgItem(dlg, 93), LB_GETCOUNT, 0, 0) },
+            3
+        );
+        post(dlg, WM_COMMAND, button as usize);
+        wait_for(|| unsafe { IsWindow(dlg) == 0 });
+        close(&mut child, card);
+        assert_eq!(Store::load(&path).unwrap(), expected);
+        assert_eq!(fs::read(&extra).unwrap(), b"user file");
+    };
+    // CI supplies a verified copy of the executable from the original installer.
+    if let Some(older) = std::env::var_os("MUSIC_OVERLAY_071_EXE") {
+        edit(&older, IDOK);
+        let old: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert!(old.get("shortcuts").is_none());
+    }
+    let current = std::env::var_os("MUSIC_OVERLAY_EXE")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_music-overlay").into());
+    let before = fs::read(&path).unwrap();
+    edit(&current, IDCANCEL);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    edit(&current, IDOK);
+    let saved = fs::read(&path).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    assert!(json["shortcuts"]["toggle"].is_object());
+    edit(&current, IDCANCEL);
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    fs::remove_file(extra).unwrap();
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
 #[ignore = "Exercises the two registered hotkey commands in a temporary profile on an interactive desktop"]
 fn packaged_peek_extends_the_card_and_respects_manual_hide() {
     use music_overlay::shortcut::Shortcut;

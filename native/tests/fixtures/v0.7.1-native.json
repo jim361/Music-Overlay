@@ -1,0 +1,17 @@
+{
+  "active": {
+    "language": "en", "source": "chrome", "align": "right",
+    "corner": "free", "x": -1570, "y": 85, "width": 398,
+    "title_color": 598231, "outline_auto": false, "outline_half_px": 5,
+    "outline_color": 1122867, "shadow_enabled": true, "shadow_opacity": 77
+  },
+  "custom": {
+    "사용자 설정": {
+      "width": 337, "corner": "bl", "margin": 27, "click_through": true,
+      "display": "on_change", "seconds": 8, "shadow_enabled": true
+    }
+  },
+  "media": { "priority": ["chrome", "spotify"], "excluded": ["edge"], "sticky": true },
+  "game_auto": true,
+  "game_rules": { "example.exe": "사용자 설정", "game.exe": "Gaming", "hidden.exe": "" }
+}

@@ -88,13 +88,7 @@ $legacy = Join-Path $profileDir.FullName 'settings.json'
 Copy-Item -LiteralPath "$root\native\tests\fixtures\v0.3.0-settings.json" -Destination $legacy
 $before = (Get-FileHash -LiteralPath $legacy).Hash
 $native = Join-Path $profileDir.FullName 'native.json'
-@{
-    active = @{ language = 'en'; align = 'right'; width = 398; title_color = 598231 }
-    custom = @{ '사용자 설정' = @{ width = 337; shadow_enabled = $true } }
-    media = @{ priority = @('chrome','spotify'); excluded = @('edge'); sticky = $true }
-    game_auto = $true
-    game_rules = @{ 'example.exe' = '사용자 설정' }
-} | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $native -Encoding utf8NoBOM
+Copy-Item -LiteralPath "$root\native\tests\fixtures\v0.7.1-native.json" -Destination $native
 $keep = @{}
 $keep[$native] = (Get-FileHash -LiteralPath $native).Hash
 $keep[$legacy] = $before
@@ -209,3 +203,50 @@ $keep[$license] = (Get-FileHash -LiteralPath $license).Hash
 Test-OverlayRemoval -KeepFiles
 Assert-PreservedFiles $keep
 Write-Host 'Same-size edit to installed LICENSE preserved on removal'
+
+# Verify the actual native-to-native path independently of the Python migration.
+$previous = Join-Path $work.FullName 'v0.7.1.exe'
+Invoke-WebRequest -Uri 'https://github.com/jim361/Music-Overlay/releases/download/v0.7.1/MusicOverlaySetup-v0.7.1-win-x64.exe' -OutFile $previous
+if ((Get-FileHash -LiteralPath $previous).Hash -ne '9b80e00a182445d75770b2f4fadede29d072bf20ec7fffcbfca895c5e514183c') {
+    throw 'Unexpected v0.7.1 installer digest'
+}
+$target = Join-Path $work.FullName '기존 설치 v0.7.1'
+$app = Join-Path $target 'MusicSkinOverlay.exe'
+$license = Join-Path $target 'LICENSE'
+Invoke-OverlayProcess $previous ($silent + ('/DIR="' + $target + '"'))
+if ((Get-ItemPropertyValue -LiteralPath $reg -Name 'DisplayVersion') -ne 'v0.7.1' -or
+    (Get-FileHash -LiteralPath $app).Hash -ne 'e642fb30310d4a1bf8344e93c2a16a8f900d6154654159015cdfa8420efcf106') {
+    throw 'Unexpected v0.7.1 installation'
+}
+$env:MUSIC_OVERLAY_071_EXE = Join-Path $work.FullName 'previous-overlay.exe'
+Copy-Item -LiteralPath $app -Destination $env:MUSIC_OVERLAY_071_EXE
+$notes = Join-Path $target '사용자 메모.txt'
+$userPreset = Join-Path $target 'profiles\my preset.json'
+New-Item -ItemType Directory -Path (Split-Path -Parent $userPreset) | Out-Null
+Set-Content -LiteralPath $notes -Value 'Preserve local files'
+Copy-Item -LiteralPath $native -Destination $userPreset
+$keep[$notes] = (Get-FileHash -LiteralPath $notes).Hash
+$keep[$userPreset] = (Get-FileHash -LiteralPath $userPreset).Hash
+Invoke-OverlayProcess $app @('--dummy', '--exit-after', '2')
+Assert-PreservedFiles $keep
+# No /DIR. Both upgrades and repairs must reuse the previous registered directory.
+foreach ($step in 'upgrade', 'repair') {
+    Invoke-OverlayProcess $setup.FullName $silent
+    Test-InstalledOverlay
+    Invoke-OverlayProcess $app @('--dummy', '--exit-after', '2')
+    Assert-PreservedFiles $keep
+    Assert-PreservedFiles @{ $license = $licenseHash }
+    Write-Host "v0.7.1 $step passed with previous directory, both settings files and user additions intact"
+}
+$env:MUSIC_OVERLAY_EXE = $app
+cargo test --locked --manifest-path "$root\native\Cargo.toml" --test lifecycle packaged_v071 -- --ignored --test-threads=1
+if ($LASTEXITCODE) { throw 'Native v0.7.1 settings round trip failed' }
+Test-OverlayRemoval -KeepFiles
+if (Test-Path -LiteralPath $license) { throw 'Original v0.7.1 LICENSE left behind' }
+Assert-PreservedFiles $keep
+Invoke-OverlayProcess $setup.FullName ($silent + ('/DIR="' + $target + '"'))
+Test-InstalledOverlay
+Assert-PreservedFiles $keep
+Test-OverlayRemoval -KeepFiles
+Assert-PreservedFiles $keep
+Write-Host 'v0.7.1 settings round trip, uninstall and reinstall passed. User files retained.'

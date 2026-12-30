@@ -24,6 +24,15 @@
 - `artifacts\MusicSkinOverlay-v0.8.0-win-x64.zip`은 실행 파일, 라이선스, 한영 사용 설명서를 포함한다.
 - `artifacts\MusicOverlaySetup-v0.8.0-win-x64.exe`는 기존 AppId를 유지한 설치 마법사다. 사용자 설정은 설치 디렉터리 밖에 저장된다. [파트 14](STAGE-14.md)는 구버전 정리 기준을, [파트 20](STAGE-20.md)은 새 설정 창이 포함된 로컬 빌드의 해시를 기록한다.
 
+## 로컬 바탕화면 실행 파일
+
+첫 복사 때 저장소 루트에서 `.\scripts\build_exe.ps1 -Desktop` 실행. 이후 **이 작업 폴더**에서 같은 스크립트를 실행하면 일반 빌드와 `-Offline` 빌드가 모두 바탕화면의 `MusicSkinOverlay.exe`를 갱신한다. Windows가 알려 주는 바탕화면 위치를 사용한다.
+
+- 배포 후보로 교체하기 전에 실행 중인 바탕화면 앱은 트레이에서 종료. 빌드가 기존 앱을 강제로 종료하지 않음
+- [복사 도구](../scripts/copy_desktop.ps1)가 임시 복사본을 검증한 뒤 이전 파일과 교체. 이 작업 폴더의 `.tools\desktop-copy.sha256`에 마지막 해시만 저장. 대상이 다른 파일·수정본·링크이면 보호하고 오류 표시
+- 이번 빌드에서만 건너뛰려면 `-NoDesktop` 사용. 연동 해제는 위 기록 파일만 삭제. 새로 복제한 저장소, `-CheckOnly`, CI는 자동 복사하지 않음
+- 로컬 빌드 편의 기능으로 제공. 설치 프로그램의 바탕화면 바로 가기 선택과 독립적이며 사용자가 앱을 실행할 때 GitHub에서 자동 다운로드하지 않음
+
 ## 테스트
 
 ```powershell
@@ -36,7 +45,7 @@ cargo test --locked --all-targets -- --test-threads=1
 cargo test --locked --test media_burst -- --ignored --test-threads=1 --nocapture
 ```
 
-화면을 사용할 수 있는 Windows 세션에서만 다음 추가 검사를 실행한다. 실제 오버레이를 먼저 닫는다. 단축키 검사 중 Ctrl+Alt+O와 Ctrl+Alt+Shift+F9~F11을 잠깐 점유한다. 수명 주기 검사 3건은 별도 앱과 임시 프로필로 설정 이관, 단축키 재시작과 현재 곡 다시 보기를 확인한다. 시작 프로그램 등록은 바꾸지 않는다.
+화면을 사용할 수 있는 Windows 세션에서만 다음 추가 검사를 실행한다. 실제 오버레이를 먼저 닫는다. 단축키 검사 중 Ctrl+Alt+O와 Ctrl+Alt+Shift+F9~F11을 잠깐 점유한다. 수명 주기 검사 4건은 별도 앱과 임시 프로필로 설정 이관, 단축키 재시작과 현재 곡 다시 보기를 확인한다. `MUSIC_OVERLAY_071_EXE`에 검증한 이전 EXE 경로를 지정하면 v0.7.1에서 저장한 직후의 설정도 검사한다. 미지정 시 [구버전 표본](../native/tests/fixtures/v0.7.1-native.json)을 사용한다. 시작 프로그램 등록은 바꾸지 않는다.
 
 ```powershell
 cargo test --locked --test media --test render --test session_picker --test artwork -- --ignored --test-threads=1 --nocapture
@@ -79,7 +88,7 @@ python -B scripts\measure_memory.py dist\native\MusicSkinOverlay.exe --dummy
 
 메모리 측정은 Windows 미디어 서비스 연결이 가능한 사용자 세션에서 실행한다. 샌드박스에서 연결이 차단되면 실제 환경과 직접 비교할 수 없다. [측정 결과](VALIDATION.md)
 
-실제 사용 중인 오버레이 한 개를 관찰할 때는 저장소 루트에서 `.\scripts\observe_overlay.ps1`을 실행한다. 기본 4시간, 30초 간격이다. 기본 대상 버전은 `native/Cargo.toml`에서 읽는다. 정식판 비교에는 `-ExpectedVersion 0.7.1`을 지정한다. CSV 파일명에 실제 제품 버전을 포함한다. 짧은 확인은 `-Seconds 10 -Interval 2`로 지정한다. [실사용 확인표](STAGE-13-MANUAL.ko.md)에 기록 방법을 정리했다.
+실제 사용 중인 오버레이 한 개를 관찰할 때는 저장소 루트에서 `.\scripts\observe_overlay.ps1 -ExpectedExe .\dist\native\MusicSkinOverlay.exe -Summarize` 실행. 기본 4시간, 30초 간격. 기본 대상 버전은 `native/Cargo.toml`에서 읽고 정식판 비교에는 `-ExpectedVersion 0.7.1`과 해당 EXE 경로 사용. CSV 이름에 실제 제품 버전과 실행 파일 해시 앞 12자리 포함. 짧은 확인은 `-Seconds 10 -Interval 2`로 지정. [실사용 확인표](STAGE-30-MANUAL.ko.md) 참고.
 
 ## 배포
 
@@ -90,6 +99,8 @@ python -B scripts\measure_memory.py dist\native\MusicSkinOverlay.exe --dummy
 개발 브랜치에서는 파일 개수, 이름과 SHA-256이 원본과 일치해야 한다. 실행 로그에서 두 파일의 `Verified download`와 Node.js 경고 유무를 확인한다. 이 검사는 릴리스를 생성하지 않는다.
 
 `develop/v0.8` 푸시의 GitHub 호스팅 Windows 작업에서만 [설치 검사](../scripts/test_installer_ci.ps1)를 실행한다. 기존 공개 v0.3.0 설치본의 해시를 먼저 검증한다. 설치와 제거 후 설정과 사용자 파일의 해시가 다르거나, 원본 상태인 v0.3.0 위에 덮어쓴 뒤 지원 파일이 남으면 CI가 실패한다. [파트 21](STAGE-21.md)에서는 네이티브 재설치 전부터 있던 Python 파일과 LICENSE, 편집·잠금 파일 및 연결 지점 보호도 검사한다.
+
+[파트 31](STAGE-31.md)부터 공개 v0.7.1 설치본도 해시 대조 후 별도 한글 경로에 설치. 원본 EXE 해시를 확인하고 기존 경로 자동 인식, 설정 유지, 복구·제거·재설치와 실제 두 EXE 간 설정 왕복을 검사한다. 로컬에서는 설치본을 실행하지 않고 [별도 폴더 복사 검사](../scripts/test_desktop_copy.ps1)와 포터블 검증을 진행한다.
 
 버전은 `native/Cargo.toml`에서 관리하고 `Cargo.lock`을 함께 갱신한다. 빌드 시 실행 파일에 버전이 포함된다. ZIP과 설치 파일은 기본적으로 이 버전으로 이름을 짓는다. 이전 버전 산출물이 섞이지 않도록 패키징 전에 새로 빌드한다.
 
