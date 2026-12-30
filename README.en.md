@@ -22,7 +22,12 @@ Start Spotify or play media in a browser. Right-click the card or tray icon to o
 
 ## Game rules
 
-Open **Settings → Games** and turn on **Switch automatically for the active game**. It is off by default. Choose the game's executable from **Running apps…** while playing. If the game is missing, use **Browse** or type a name such as `Game.exe`. Selecting a file only fills in its name. Pick a built-in preset, a saved preset or **Hide overlay**, then choose **Add / update → OK**.
+1. Open **Settings → Games** and turn on **Switch automatically for the active game**. It is off by default.
+2. Choose the game's executable from **Running apps…** while playing. If the game is missing, use **Browse** or type a name such as `Game.exe`. Selecting a file only fills in its name.
+3. Pick a built-in preset, a saved preset or **Hide overlay**.
+4. Optionally enable **Use game monitor for corner positions**, then choose **Add / update → OK**.
+
+Corners use the primary monitor by default. The game monitor option follows the screen containing most of the game window and keeps the same corner and margin. Moving the game leaves expired notifications hidden. The option is disabled for free positioning and hidden rules. Disconnecting a screen preserves saved free coordinates.
 
 Only the file name is stored. Files with the same name in different folders share the rule. Switching to an unrelated app or closing the game restores the usual settings. Language and media source stay unchanged. Deleting a custom preset also deletes its rules.
 

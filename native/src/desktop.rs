@@ -293,10 +293,14 @@ impl Desktop {
             && self.drag.is_none()
             && let Some(change) = self.profiles.poll(&self.store, now)
         {
-            self.input();
-            if change == ProfileChange::Switch {
-                self.playback
-                    .switch_profile(self.profiles.overlay().is_some(), now);
+            match change {
+                ProfileChange::Switch => {
+                    self.input();
+                    self.playback
+                        .switch_profile(self.profiles.overlay().is_some(), now);
+                }
+                ProfileChange::Refresh => self.input(),
+                ProfileChange::Reposition => {}
             }
             self.dirty = true;
         }
@@ -347,8 +351,18 @@ impl Desktop {
             duration: t.duration,
             art: t.art.as_ref(),
         };
-        let dpi = self.shell.dpi();
-        let frame = self.renderer.draw(s, &content, dpi, elapsed);
+        let drag = self.drag.as_ref().and_then(|d| d.position);
+        let layout = game::Placement::new(
+            if drag.is_some() { "free" } else { &s.corner },
+            drag.unwrap_or(POINT { x: s.x, y: s.y }),
+            if preview.is_some() {
+                None
+            } else {
+                self.profiles.monitor()
+            },
+            self.shell.dpi(),
+        );
+        let frame = self.renderer.draw(s, &content, layout.dpi, elapsed);
         self.shell
             .schedule(if self.renderer.scrolling || alpha != 255 {
                 33
@@ -359,16 +373,7 @@ impl Desktop {
             } else {
                 idle_ms
             });
-        let drag = self.drag.as_ref().and_then(|d| d.position);
-        let pos = game::place(
-            if drag.is_some() { "free" } else { &s.corner },
-            s.margin,
-            drag.map_or(s.x, |p| p.x),
-            drag.map_or(s.y, |p| p.y),
-            frame.width,
-            frame.height,
-            dpi,
-        );
+        let pos = layout.place(s.margin, frame.width, frame.height);
         self.shell
             .paint(pos, frame.width, frame.height, &frame.bgra, alpha)?;
         self.shell.show(!self.isolated);
@@ -558,7 +563,10 @@ impl Desktop {
                 Some(Command::Peek) => self.peek(),
                 None => {}
             },
-            WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => self.dirty = true,
+            WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => {
+                self.profiles.invalidate();
+                self.dirty = true;
+            }
             WM_LBUTTONDOWN
                 if !self.store.active.locked
                     && self.preview.is_none()
@@ -792,6 +800,7 @@ mod tests {
     fn live_game_rules_change_input_hide_and_restore_without_touching_settings() {
         use windows_sys::Win32::{
             Foundation::CloseHandle,
+            Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromWindow},
             System::Threading::{
                 OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
             },
@@ -821,15 +830,30 @@ mod tests {
         assert!(!through());
         app.store.game_auto = true;
         app.store.game_rules.insert(exe.clone(), "Gaming".into());
+        app.store.game_follow.insert(exe.clone());
         app.preview(Some(base.clone()));
         app.set_preview_active(false);
         app.tick().unwrap();
         assert!(through() && app.last_frame.is_some());
+        let display = unsafe { MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTONULL) };
+        assert!(!display.is_null());
+        assert_eq!(app.profiles.monitor(), Some(display));
+        assert_eq!(
+            unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) },
+            display
+        );
+        let changed = app.playback.changed;
+        for message in [WM_DPICHANGED, WM_SETTINGCHANGE, WM_DISPLAYCHANGE] {
+            app.dispatch(message, 0, 0);
+            app.tick().unwrap();
+            assert_eq!(app.playback.changed, changed);
+        }
         app.dispatch(WM_LBUTTONDOWN, 0, 0);
         assert!(app.drag.is_none());
         app.store.game_rules.insert(exe, String::new());
         app.tick().unwrap();
         assert!(app.profiles.hidden() && app.last_frame.is_none());
+        assert!(app.profiles.monitor().is_none());
         app.peek();
         app.tick().unwrap();
         assert!(app.last_frame.is_none() && !app.playback.muted);
@@ -842,6 +866,7 @@ mod tests {
         app.preview(None);
         app.store.game_auto = false;
         app.tick().unwrap();
+        assert!(app.profiles.monitor().is_none());
         assert!(!through() && app.last_frame.is_some());
         assert_eq!(app.store.active, base);
         assert!(!app.shell.visible());

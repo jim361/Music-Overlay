@@ -11,13 +11,16 @@ UI 스레드에서 `WS_EX_LAYERED | WS_EX_NOACTIVATE`를 지정해 창을 만든
 ## 위치 복원
 
 ```rust
-let (left, top) = game::place(
-    &settings.corner, settings.margin, settings.x, settings.y,
-    width_px, height_px, dpi,
+let layout = game::Placement::new(
+    &settings.corner, POINT { x: settings.x, y: settings.y },
+    profiles.monitor(), shell.dpi(),
 );
+let frame = renderer.draw(settings, &content, layout.dpi, elapsed);
+let (left, top) = layout.place(settings.margin, frame.width, frame.height);
 ```
 
-- DPI 인식이 설정된 스레드에서 최종 창 크기와 좌표를 물리 픽셀로 전달한다. `tl`, `tr`, `bl`, `br`은 주 모니터 작업 영역을 사용한다. 주 모니터 DPI로 여백만 DIP에서 픽셀로 반올림한다. DPI가 0이면 96을 쓴다.
+- `tl`, `tr`, `bl`, `br`의 기본값은 주 모니터 작업 영역. [게임별 화면 옵션](STAGE-28.md)이 켜진 활성 규칙은 게임 창 기준. 설정 미리보기에는 게임 화면을 전달하지 않음
+- 그리기 전에 화면과 배율을 결정하고 카드 크기와 여백에 같은 DPI 사용. 좌표와 최종 창 크기는 물리 픽셀. 모니터 DPI 조회 실패 시 오버레이 창 DPI, 모니터 정보 조회 실패 시 주 화면 기준으로 복귀
 - `free`는 저장한 좌측 상단에 가장 가까운 모니터를 선택한다. 음수 좌표도 유지하며 작업 영역을 벗어나는 만큼만 이동한다. 창이 더 큰 축은 작업 영역의 시작점에 맞추고 창 크기는 유지한다.
 
 ## 로그인 시 자동 시작

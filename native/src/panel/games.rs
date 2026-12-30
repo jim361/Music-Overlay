@@ -63,13 +63,23 @@ impl Ui {
         )?;
         self.button(GAME_BROWSE, [229, 68, 67, 18], ("찾아보기…", "Browse…"))?;
         self.combo(GAME_MODE, 12, 91, 143)?;
+        self.toggle(
+            GAME_FOLLOW,
+            12,
+            112,
+            284,
+            (
+                "게임이 열린 모니터에 표시 (모서리 배치)",
+                "Use game monitor for corner positions",
+            ),
+        )?;
         self.button(GAME_SET, [160, 90, 70, 18], ("추가 / 변경", "Add / update"))?;
         self.button(GAME_DELETE, [235, 90, 61, 18], ("삭제", "Remove"))?;
         self.add(
             GAME_LIST,
             w!("LISTBOX"),
             WS_TABSTOP | WS_VSCROLL | WS_HSCROLL | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32,
-            [12, 114, 284, 65],
+            [12, 131, 284, 48],
             EMPTY,
         )?;
         self.add(GAME_NOTE, w!("STATIC"), 0, [12, 184, 284, 27], NOTE)?;
@@ -141,9 +151,26 @@ impl Ui {
 }
 
 impl Panel {
+    fn game_selection(&self, d: &Draft, key: Option<&str>) {
+        self.ui.check(
+            GAME_FOLLOW,
+            key.is_some_and(|exe| d.rules.game_follow.contains(exe)),
+        );
+        self.game_controls(d);
+    }
+
     pub(super) fn game_controls(&self, d: &Draft) {
         let ui = &self.ui;
         let exe = normalize_exe(&ui.text(GAME_EXE));
+        let preset = ui.msg(GAME_MODE, CB_GETCURSEL, 0, 0) as usize;
+        let corner = d
+            .presets
+            .get(preset)
+            .is_some_and(|(_, s)| s.corner != "free");
+        ui.enable(GAME_FOLLOW, corner);
+        if !corner {
+            ui.check(GAME_FOLLOW, false);
+        }
         ui.enable(
             GAME_SET,
             exe.is_some() && ui.msg(GAME_MODE, CB_GETCURSEL, 0, 0) >= 0,
@@ -175,7 +202,12 @@ impl Panel {
             } else {
                 preset.as_str()
             };
-            let row = format!("{exe}    →    {value}");
+            let suffix = if d.rules.game_follow.contains(exe) {
+                s.tr("  ·  게임 화면", "  ·  Game monitor")
+            } else {
+                ""
+            };
+            let row = format!("{exe}    →    {value}{suffix}");
             max = max.max(row.chars().count());
             ui.msg(GAME_LIST, LB_ADDSTRING, 0, wide(&row).as_ptr() as isize);
             if Some(exe.as_str()) == selected {
@@ -201,7 +233,7 @@ impl Panel {
                 }
             }
         }
-        self.game_controls(d);
+        self.game_selection(d, selected);
     }
 
     fn select_game_preset(&self, d: &Draft, preset: &str) {
@@ -225,7 +257,7 @@ impl Panel {
                 if let Some(preset) = d.rules.game_rules.get(&exe) {
                     self.select_game_preset(d, preset);
                 }
-                self.game_controls(d);
+                self.game_selection(d, Some(&exe));
                 NOTE
             }
         };
@@ -243,15 +275,19 @@ impl Panel {
                 if let Some((exe, preset)) = d.rules.game_rules.iter().nth(index) {
                     ui.set(GAME_EXE, exe);
                     self.select_game_preset(d, preset);
-                    self.game_controls(d);
+                    self.game_selection(d, Some(exe));
                 }
             }
-            (GAME_EXE, EN_CHANGE) | (GAME_MODE, CBN_SELCHANGE) => self.game_controls(d),
+            (GAME_EXE, EN_CHANGE) => {
+                self.game_selection(d, normalize_exe(&ui.text(GAME_EXE)).as_deref());
+            }
+            (GAME_MODE, CBN_SELCHANGE) => self.game_controls(d),
             (GAME_SET | GAME_DELETE, BN_CLICKED) => {
                 let Some(exe) = normalize_exe(&ui.text(GAME_EXE)) else {
                     return;
                 };
                 if id == GAME_DELETE {
+                    d.rules.game_follow.remove(&exe);
                     d.rules.game_rules.remove(&exe);
                     self.show_games(d, None);
                 } else {
@@ -264,6 +300,15 @@ impl Panel {
                         .get(index)
                         .map(|(name, _)| name.clone())
                         .unwrap_or_default();
+                    if ui.checked(GAME_FOLLOW)
+                        && d.presets
+                            .get(index)
+                            .is_some_and(|(_, s)| s.corner != "free")
+                    {
+                        d.rules.game_follow.insert(exe.clone());
+                    } else {
+                        d.rules.game_follow.remove(&exe);
+                    }
                     d.rules.game_rules.insert(exe.clone(), name);
                     self.show_games(d, Some(&exe));
                 }

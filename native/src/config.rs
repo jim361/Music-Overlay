@@ -87,7 +87,7 @@ impl Default for Settings {
 }
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
 };
@@ -315,6 +315,9 @@ pub struct Store {
     pub media: MediaPolicy,
     pub game_auto: bool,
     pub game_rules: BTreeMap<String, String>,
+    /// Executable keys opting into the game monitor. Older profiles stay on primary.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub game_follow: BTreeSet<String>,
 }
 
 fn allowed(name: &str) -> bool {
@@ -335,11 +338,25 @@ impl Store {
             })
             .filter_map(|(exe, name)| Some((crate::foreground::normalize_exe(&exe)?, name)))
             .collect();
+        self.game_follow = std::mem::take(&mut self.game_follow)
+            .into_iter()
+            .filter_map(|exe| crate::foreground::normalize_exe(&exe))
+            .collect();
+        self.prune_follow();
+    }
+
+    fn prune_follow(&mut self) {
+        self.game_follow.retain(|exe| {
+            self.game_rules.get(exe).is_some_and(|name| {
+                !name.is_empty() && self.custom.get(name).is_none_or(|s| s.corner != "free")
+            })
+        });
     }
 
     pub fn remove_preset(&mut self, name: &str) {
         if self.custom.remove(name).is_some() {
             self.game_rules.retain(|_, p| p != name);
+            self.prune_follow();
         }
     }
 
@@ -356,6 +373,7 @@ impl Store {
             return false;
         }
         self.custom.insert(name.to_string(), value.normalized());
+        self.prune_follow();
         true
     }
     pub fn path() -> io::Result<PathBuf> {
@@ -466,6 +484,69 @@ mod tests {
         store.save(&path).unwrap();
         assert_eq!(Store::load(&path).unwrap(), store);
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn pre_monitor_game_rules_keep_saved_coordinates_and_presets() {
+        let original = r#"{
+            "active":{"corner":"free","x":-1590,"y":-230,"source":"edge"},
+            "game_auto":true,
+            "custom":{"Wide":{"corner":"bl","margin":31}},
+            "game_rules":{"game.exe":"Gaming","sim.exe":"Wide","hidden.exe":""}
+        }"#;
+        let path = std::env::temp_dir().join(format!("overlay-v071-{}.json", std::process::id()));
+        fs::write(&path, original).unwrap();
+        let store = Store::load(&path).unwrap();
+        assert_eq!(store.active.corner, "free");
+        assert_eq!((store.active.x, store.active.y), (-1590, -230));
+        assert_eq!(store.active.source, "edge");
+        assert!(store.game_auto);
+        assert_eq!(store.game_rules.len(), 3);
+        assert_eq!(store.game_rules["game.exe"], "Gaming");
+        assert_eq!(store.game_rules["sim.exe"], "Wide");
+        assert_eq!(store.game_rules["hidden.exe"], "");
+        assert!(store.game_follow.is_empty());
+        assert_eq!(store.custom["Wide"].margin, 31);
+        store.save(&path).unwrap();
+        assert_eq!(Store::load(&path).unwrap(), store);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn monitor_opt_in_tracks_only_valid_corner_rules() {
+        let mut store = Store::default();
+        store.save_preset("Wide", Settings::default());
+        for (key, preset) in [("demo.exe", "Gaming"), ("sim.exe", "Wide"), ("off.exe", "")] {
+            store.game_rules.insert(key.into(), preset.into());
+        }
+        store.game_follow = [
+            r"C:\Game\DEMO.EXE",
+            "sim.exe",
+            "off.exe",
+            "absent.exe",
+            "bad",
+        ]
+        .map(String::from)
+        .into();
+        store.normalize_rules();
+        assert_eq!(
+            store.game_follow,
+            ["demo.exe".to_string(), "sim.exe".to_string()].into()
+        );
+        let json = serde_json::to_string(&store).unwrap();
+        assert_eq!(serde_json::from_str::<Store>(&json).unwrap(), store);
+        let mut changed = store.clone();
+        store.remove_preset("Wide");
+        changed.save_preset(
+            "Wide",
+            Settings {
+                corner: "free".into(),
+                ..Settings::default()
+            },
+        );
+        assert_eq!(store.game_follow, ["demo.exe".to_owned()].into());
+        assert_eq!(changed.game_follow, store.game_follow);
+        assert_eq!(changed.game_rules["sim.exe"], "Wide");
     }
 
     #[test]

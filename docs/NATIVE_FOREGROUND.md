@@ -13,6 +13,8 @@
 
 ## 조회 정책
 
+- [게임 화면 옵션](STAGE-28.md)을 선택한 EXE는 전경 프로세스 이름을 재사용하는 주기에도 창의 PID와 모니터를 다시 확인. 모니터만 바뀌면 `Reposition`으로 위치만 갱신하고 기존 알림 기한 유지
+
 - 모듈은 일반 호출에서 Win32 조회를 600ms 간격으로 제한한다. `reset()`을 호출하면 다음 활성 폴링에서 즉시 재조회한다. 규칙 값 추가, 편집, 삭제는 현재 스냅샷에 매 호출 반영한다.
 - `GetForegroundWindow`와 `GetWindowThreadProcessId`로 전면 창의 PID를 얻는다. 같은 살아 있는 프로세스에는 기존 파일명을 재사용한다. 새 PID는 `OpenProcess`로 제한된 조회 및 동기화 권한만 얻어 `QueryFullProcessImageNameW`로 검사한다. 경로에서 파일명만 남기며, 프로세스 핸들은 교체하거나 상태를 비울 때 닫힌다. [프로세스 접근 권한](https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights) · [이미지 이름 조회](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew)
 - 자체 창이 전면에 오면 직전 외부 프로세스가 살아 있는 동안 그 스냅샷을 유지한다. `WaitForSingleObject(handle, 0)`으로 종료를 확인하면 다음 상태를 선택하기 전에 종료된 프로세스를 버린다. [대기 시간 0의 동작](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject)

@@ -464,7 +464,14 @@ fn paint(hwnd: HWND, dc: HDC, role: usize, hot: bool) {
             let mark = if enabled { NAVY } else { 0x94a0b5 };
             if matches!(
                 id,
-                HIDE_IDLE | STARTUP | SHADOW | STICKY | GAME_AUTO | AUTO_ACCENT | OUTLINE_AUTO
+                HIDE_IDLE
+                    | STARTUP
+                    | SHADOW
+                    | STICKY
+                    | GAME_AUTO
+                    | GAME_FOLLOW
+                    | AUTO_ACCENT
+                    | OUTLINE_AUTO
             ) {
                 let r = RECT {
                     left: w - px(38),

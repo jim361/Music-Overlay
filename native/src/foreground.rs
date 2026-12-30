@@ -3,12 +3,13 @@
 mod running;
 pub use running::RunningApps;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Component, Path, Prefix};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::WAIT_TIMEOUT;
+use windows_sys::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONULL, MonitorFromWindow};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
     PROCESS_SYNCHRONIZE, QueryFullProcessImageNameW, WaitForSingleObject,
@@ -64,6 +65,7 @@ pub struct Foreground {
     last_poll: Option<Instant>,
     missed_sample: bool,
     rule: Option<String>,
+    monitor: Option<HMONITOR>,
 }
 
 impl Foreground {
@@ -72,9 +74,37 @@ impl Foreground {
         &mut self,
         enabled: bool,
         rules: &BTreeMap<String, String>,
+        follow: &BTreeSet<String>,
         now: Instant,
     ) -> Option<&str> {
-        self.poll_with(enabled, rules, now, observe)
+        let previous = self.last_poll;
+        self.poll_with(enabled, rules, now, observe);
+        // Re-read the window even on a PID cache hit. A process can move or switch windows.
+        if self.last_poll != previous {
+            self.monitor = self.game_monitor(follow);
+        }
+        self.rule.as_deref()
+    }
+
+    pub fn monitor(&self) -> Option<HMONITOR> {
+        self.monitor
+    }
+
+    fn game_monitor(&self, follow: &BTreeSet<String>) -> Option<HMONITOR> {
+        let process = self.process.as_ref()?;
+        if !follow.contains(&process.exe) || self.rule.as_deref().is_none_or(str::is_empty) {
+            return None;
+        }
+        let (window, pid) = foreground_window()?;
+        // Our own tray and settings keep the last external profile.
+        if pid == unsafe { GetCurrentProcessId() } {
+            return self.monitor;
+        }
+        if pid != process.pid {
+            return None;
+        }
+        let monitor = unsafe { MonitorFromWindow(window, MONITOR_DEFAULTTONULL) };
+        (!monitor.is_null()).then_some(monitor)
     }
 
     /// Force a fresh lookup on the next enabled poll, preserving the snapshot while we have focus.
@@ -145,7 +175,7 @@ enum Sample {
     Unknown,
 }
 
-fn foreground_pid() -> Option<u32> {
+fn foreground_window() -> Option<(windows_sys::Win32::Foundation::HWND, u32)> {
     // SAFETY: HWND is used as an opaque handle, and the PID output points to a local u32.
     unsafe {
         let window = GetForegroundWindow();
@@ -153,12 +183,12 @@ fn foreground_pid() -> Option<u32> {
         if window.is_null() || GetWindowThreadProcessId(window, &mut pid) == 0 || pid == 0 {
             return None;
         }
-        Some(pid)
+        Some((window, pid))
     }
 }
 
 fn observe(cached_pid: Option<u32>) -> Sample {
-    let Some(pid) = foreground_pid() else {
+    let Some((_, pid)) = foreground_window() else {
         return Sample::Unknown;
     };
     // SAFETY: This function takes no inputs and returns this process's ID.
@@ -169,7 +199,7 @@ fn observe(cached_pid: Option<u32>) -> Sample {
         return Sample::Unknown;
     };
     // The window or its process could change while the image name is being read.
-    if foreground_pid() == Some(pid) && process.is_running() {
+    if foreground_window().is_some_and(|(_, current)| current == pid) && process.is_running() {
         Sample::External(process)
     } else {
         Sample::Unknown
@@ -442,6 +472,7 @@ mod tests {
             last_poll: Some(now),
             missed_sample: false,
             rule: Some("Gaming".into()),
+            monitor: None,
         };
         assert_eq!(
             foreground.poll_with(true, &game_rules(), now + POLL_INTERVAL, |cached_pid| {

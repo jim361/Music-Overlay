@@ -68,6 +68,7 @@ fn actions(app: &mut Desktop, panel: &mut HWND, rx: &mpsc::Receiver<Action>) {
                 next.shortcuts = rules.shortcuts;
                 next.game_auto = rules.game_auto;
                 next.game_rules = rules.game_rules;
+                next.game_follow = rules.game_follow;
                 next.normalize_rules();
                 let saved = app.apply(next);
                 panel::sync_shortcuts(*panel, app.live_shortcuts());

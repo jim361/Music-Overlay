@@ -9,11 +9,12 @@ use windows_sys::Win32::Foundation::{
     SetLastError,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
+    GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint,
 };
 use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
+use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
 };
@@ -102,20 +103,21 @@ pub fn unregister_hotkey(hwnd: HWND, id: i32) {
     }
 }
 
-fn work_area(anchor: POINT) -> RECT {
+fn screen(monitor: HMONITOR, fallback_dpi: u32) -> Option<(RECT, u32)> {
     let mut info = MONITORINFO {
         cbSize: size_of::<MONITORINFO>() as u32,
         ..Default::default()
     };
     unsafe {
-        let monitor = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
-        if !monitor.is_null() && GetMonitorInfoW(monitor, &mut info) != 0 {
-            return info.rcWork;
+        if monitor.is_null() || GetMonitorInfoW(monitor, &mut info) == 0 {
+            return None;
         }
-        // The selected monitor may have disappeared between the two calls.
-        let mut primary = RECT::default();
-        SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut primary).cast(), 0);
-        primary
+        // The overlay may still be on the previous monitor during this first frame.
+        let (mut x, mut y) = (0, 0);
+        if GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y) < 0 || x == 0 {
+            x = fallback_dpi;
+        }
+        Some((info.rcWork, x))
     }
 }
 
@@ -141,31 +143,65 @@ fn fit(area: RECT, corner: &str, pad: i32, saved: POINT, width: i32, height: i32
     (x.clamp(left, right), y.clamp(top, bottom))
 }
 
-/// All coordinates and sizes are physical pixels except the corner margin in DIP.
-pub fn place(
-    corner: &str,
-    margin: i32,
-    x: i32,
-    y: i32,
-    width: i32,
-    height: i32,
-    dpi: u32,
-) -> (i32, i32) {
-    let saved = POINT { x, y };
-    // The primary monitor contains the virtual desktop origin.
-    let anchor = if corner == "free" {
-        saved
-    } else {
-        POINT::default()
-    };
-    fit(
-        work_area(anchor),
-        corner,
-        margin_pixels(margin, dpi),
-        saved,
-        width,
-        height,
-    )
+/// Resolve the display before rendering so the frame and margin use one DPI.
+pub struct Placement<'a> {
+    corner: &'a str,
+    saved: POINT,
+    area: RECT,
+    pub dpi: u32,
+}
+
+impl<'a> Placement<'a> {
+    pub fn new(corner: &'a str, saved: POINT, game: Option<HMONITOR>, fallback_dpi: u32) -> Self {
+        Self::resolve(
+            corner,
+            saved,
+            game,
+            |m| screen(m, fallback_dpi),
+            |anchor| unsafe {
+                let monitor = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
+                screen(monitor, fallback_dpi).unwrap_or_else(|| {
+                    // A monitor may disappear between lookup and painting.
+                    let mut primary = RECT::default();
+                    SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut primary).cast(), 0);
+                    (primary, fallback_dpi)
+                })
+            },
+        )
+    }
+
+    fn resolve(
+        corner: &'a str,
+        saved: POINT,
+        game: Option<HMONITOR>,
+        lookup: impl FnOnce(HMONITOR) -> Option<(RECT, u32)>,
+        nearest: impl FnOnce(POINT) -> (RECT, u32),
+    ) -> Self {
+        let (area, dpi) = if corner == "free" {
+            nearest(saved)
+        } else {
+            // The primary monitor contains the virtual desktop origin.
+            game.and_then(lookup)
+                .unwrap_or_else(|| nearest(POINT::default()))
+        };
+        Self {
+            corner,
+            saved,
+            area,
+            dpi,
+        }
+    }
+
+    pub fn place(&self, margin: i32, width: i32, height: i32) -> (i32, i32) {
+        fit(
+            self.area,
+            self.corner,
+            margin_pixels(margin, self.dpi),
+            self.saved,
+            width,
+            height,
+        )
+    }
 }
 
 const RUN_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");

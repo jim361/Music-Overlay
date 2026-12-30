@@ -51,9 +51,89 @@ fn corners_use_work_area_offsets_and_scale_only_the_margin() {
 #[test]
 fn primary_selection_ignores_saved_position() {
     // Read-only monitor lookup. No assumptions about the desktop resolution.
-    let origin = place("tl", 0, 0, 0, 1, 1, 96);
-    assert_eq!(place("tl", 0, -3000, -1000, 1, 1, 96), origin);
-    assert_eq!(place("free", 99, origin.0, origin.1, 1, 1, 192), origin);
+    let origin = Placement::new("tl", POINT::default(), None, 96).place(0, 1, 1);
+    let saved = POINT { x: -3000, y: -1000 };
+    assert_eq!(Placement::new("tl", saved, None, 96).place(0, 1, 1), origin);
+    let saved = POINT {
+        x: origin.0,
+        y: origin.1,
+    };
+    assert_eq!(
+        Placement::new("free", saved, None, 192).place(99, 1, 1),
+        origin
+    );
+}
+
+#[test]
+fn game_monitor_changes_dpi_disconnects_and_reconnects_without_moving_free_coordinates() {
+    let left = RECT {
+        left: -1920,
+        top: -400,
+        right: 0,
+        bottom: 640,
+    };
+    let monitor = std::ptr::dangling_mut();
+    let saved = POINT { x: -1600, y: -300 };
+    let primary = |point: POINT| {
+        assert_eq!((point.x, point.y), (0, 0));
+        (PRIMARY, 96)
+    };
+    for (dpi, expected) in [(96, (-264, -376)), (144, (-396, -364)), (192, (-528, -352))] {
+        let screen = Placement::resolve("tr", saved, Some(monitor), |_| Some((left, dpi)), primary);
+        let width = 240 * screen.dpi as i32 / 96;
+        assert_eq!(screen.place(24, width, 96), expected);
+        let lost = Placement::resolve("tr", saved, Some(monitor), |_| None, primary);
+        assert_eq!(lost.place(24, 240, 96), (1656, 44));
+    }
+    for (area, expected) in [
+        (left, (-1600, -300)),
+        (PRIMARY, (40, 20)),
+        (left, (-1600, -300)),
+    ] {
+        let free = Placement::resolve(
+            "free",
+            saved,
+            Some(monitor),
+            |_| unreachable!(),
+            |anchor| {
+                assert_eq!((anchor.x, anchor.y), (-1600, -300));
+                (area, 144)
+            },
+        );
+        assert_eq!(free.place(24, 400, 100), expected);
+    }
+}
+
+#[test]
+fn changing_primary_affects_only_non_following_corner_rules() {
+    let secondary = RECT {
+        left: 1920,
+        top: 0,
+        right: 3840,
+        bottom: 1080,
+    };
+    for primary in [
+        PRIMARY,
+        RECT {
+            left: 0,
+            top: 0,
+            right: 1600,
+            bottom: 900,
+        },
+    ] {
+        let at = |target| {
+            Placement::resolve(
+                "br",
+                POINT::default(),
+                target,
+                |_| Some((secondary, 96)),
+                |_| (primary, 96),
+            )
+            .place(10, 300, 100)
+        };
+        assert_eq!(at(None), (primary.right - 310, primary.bottom - 110));
+        assert_eq!(at(Some(std::ptr::dangling_mut())), (3530, 970));
+    }
 }
 
 #[test]

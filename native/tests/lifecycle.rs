@@ -302,6 +302,7 @@ fn packaged_preview_cancel_apply_and_restart() {
             ),
             0
         );
+        post(GetDlgItem(dlg, 98), BM_CLICK, 0);
         post(GetDlgItem(dlg, 91), BM_CLICK, 0);
         wait_for(|| SendMessageW(GetDlgItem(dlg, 93), LB_GETCOUNT, 0, 0) == 1);
         post(dlg, WM_COMMAND, 95);
@@ -359,6 +360,7 @@ fn packaged_preview_cancel_apply_and_restart() {
         "Ctrl+Alt+Shift+F11"
     );
     assert_eq!(store.game_rules["overlaygametest.exe"], "Gaming");
+    assert!(store.game_follow.contains("overlaygametest.exe"));
     let saved = store.active;
     assert_eq!(
         (saved.language.as_str(), saved.source.as_str()),

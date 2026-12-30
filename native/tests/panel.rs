@@ -609,6 +609,61 @@ fn running_app_selection_only_fills_the_editor_and_retains_existing_rules() {
 }
 
 #[test]
+fn game_monitor_is_explicit_per_executable_and_only_available_for_corners() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = Store::default();
+    store.save_preset(
+        "Free",
+        Settings {
+            corner: "free".into(),
+            ..Settings::default()
+        },
+    );
+    let d = Dialog::open_store(&store, false);
+    d.click(GAMES);
+    let follows = || unsafe { IsDlgButtonChecked(d.0, GAME_FOLLOW) == BST_CHECKED };
+    d.edit(GAME_EXE, "one.exe");
+    assert!(!follows() && d.enabled(GAME_FOLLOW));
+    d.click(GAME_FOLLOW);
+    d.click(GAME_SET);
+    assert!(follows());
+    d.edit(GAME_EXE, "two.exe");
+    assert!(!follows());
+    d.click(GAME_FOLLOW);
+    d.combo(GAME_MODE, 3);
+    assert!(!follows() && !d.enabled(GAME_FOLLOW));
+    d.click(GAME_SET);
+    d.combo(GAME_MODE, 4);
+    assert!(!follows() && !d.enabled(GAME_FOLLOW));
+    panel::simulate_game_pick(d.0, Ok(Some("one.exe".into())));
+    assert!(follows() && d.enabled(GAME_FOLLOW));
+    d.click(IDOK);
+    let Action::Apply(_, rules) = d.action() else {
+        panic!("apply")
+    };
+    assert_eq!(rules.game_follow, ["one.exe".to_owned()].into());
+    store.game_rules = rules.game_rules;
+    store.game_follow = rules.game_follow;
+    d.closed();
+
+    let d = Dialog::open_store(&store, false);
+    d.click(GAMES);
+    unsafe {
+        SendMessageW(d.item(GAME_LIST), LB_SETCURSEL, 0, 0);
+    }
+    d.command(GAME_LIST, LBN_SELCHANGE);
+    assert_eq!(unsafe { IsDlgButtonChecked(d.0, GAME_FOLLOW) }, BST_CHECKED);
+    d.click(GAME_DELETE);
+    d.click(IDOK);
+    let Action::Apply(_, rules) = d.action() else {
+        panic!("apply")
+    };
+    assert!(rules.game_follow.is_empty());
+    assert_eq!(rules.game_rules["two.exe"], "Free");
+    d.closed();
+}
+
+#[test]
 fn game_rules_edit_without_launching_and_keep_only_file_names() {
     let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
     let d = Dialog::open(Settings::default(), false);
@@ -948,6 +1003,7 @@ fn failed_preset_delete_restores_only_removed_draft_rules() {
     assert!(store.save_preset("Work", Settings::default()));
     store.game_rules.insert("old.exe".into(), "Work".into());
     store.game_rules.insert("changed.exe".into(), "Work".into());
+    store.game_follow = ["old.exe".to_owned(), "changed.exe".to_owned()].into();
     let d = Dialog::open_store(&store, false);
     d.click(PRESETS);
     // The dialog appends new items even if the store sorts them before Work.
@@ -971,6 +1027,7 @@ fn failed_preset_delete_restores_only_removed_draft_rules() {
     d.click(GAME_SET);
     d.edit(GAME_EXE, "new.exe");
     d.combo(GAME_MODE, 3);
+    d.click(GAME_FOLLOW);
     d.click(GAME_SET);
     d.click(PRESETS);
     d.click(DELETE);
@@ -1007,6 +1064,10 @@ fn failed_preset_delete_restores_only_removed_draft_rules() {
     assert_eq!(rules.game_rules["old.exe"], "Work");
     assert_eq!(rules.game_rules["new.exe"], "Work");
     assert_eq!(rules.game_rules["changed.exe"], "");
+    assert_eq!(
+        rules.game_follow,
+        ["old.exe".to_owned(), "new.exe".to_owned()].into()
+    );
     d.closed();
 }
 
@@ -1151,7 +1212,7 @@ fn arrow_keys_move_the_sidebar_selection_and_wrap_without_applying() {
     d.closed();
 }
 
-fn assert_shortcut_layout(d: &Dialog) {
+fn assert_page_layout(d: &Dialog) {
     use windows_sys::Win32::Graphics::Gdi::{IntersectRect, MapWindowPoints};
     unsafe {
         let mut client = RECT::default();
@@ -1182,6 +1243,9 @@ fn assert_shortcut_layout(d: &Dialog) {
                 continue;
             }
             for (other, bounds) in &visible {
+                if id == FRAME + other || *other == FRAME + id {
+                    continue;
+                }
                 assert_eq!(
                     IntersectRect(&mut RECT::default(), &rect, bounds),
                     0,
@@ -1237,6 +1301,8 @@ fn shortcut_layout_and_tab_order_in_both_sizes_and_high_contrast() {
                 d.combo(LANGUAGE, 1);
                 d.preview();
             }
+            d.click(GAMES);
+            assert_page_layout(&d);
             d.click(SHORTCUTS);
             d.click(TOGGLE_CLEAR);
             panel::sync_shortcuts(
@@ -1246,7 +1312,7 @@ fn shortcut_layout_and_tab_order_in_both_sizes_and_high_contrast() {
                     peek: None,
                 },
             );
-            assert_shortcut_layout(&d);
+            assert_page_layout(&d);
             let mut previous = SHORTCUTS;
             for id in [
                 TOGGLE_MODIFIERS,

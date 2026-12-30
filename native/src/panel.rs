@@ -37,6 +37,7 @@ pub struct Rules {
     pub media: MediaPolicy,
     pub game_auto: bool,
     pub game_rules: std::collections::BTreeMap<String, String>,
+    pub game_follow: BTreeSet<String>,
     pub shortcuts: Shortcuts,
 }
 
@@ -121,6 +122,7 @@ pub(super) mod id {
     pub const SHORTCUTS: i32 = 95;
     pub const GAME_RUNNING: i32 = 96;
     pub const GAME_NOTE: i32 = 97;
+    pub const GAME_FOLLOW: i32 = 98;
     pub const TOGGLE_MODIFIERS: i32 = 110;
     pub const TOGGLE_KEY: i32 = 111;
     pub const TOGGLE_CLEAR: i32 = 112;
@@ -950,6 +952,8 @@ struct PresetUndo {
     game_exe: String,
     game_mode: usize,
     game_row: usize,
+    follow_checked: bool,
+    game_follow: BTreeSet<String>,
     removed_rules: Vec<(String, String)>,
 }
 
@@ -1257,6 +1261,8 @@ impl Panel {
             game_exe: ui.text(GAME_EXE),
             game_mode: ui.msg(GAME_MODE, CB_GETCURSEL, 0, 0) as usize,
             game_row: ui.msg(GAME_LIST, LB_GETCURSEL, 0, 0) as usize,
+            follow_checked: ui.checked(GAME_FOLLOW),
+            game_follow: d.rules.game_follow.clone(),
             removed_rules: if id == DELETE {
                 d.rules
                     .game_rules
@@ -1266,6 +1272,14 @@ impl Panel {
                 Vec::new()
             },
         });
+        if id == DELETE || d.settings.corner == "free" {
+            d.rules.game_follow.retain(|exe| {
+                d.rules
+                    .game_rules
+                    .get(exe)
+                    .is_some_and(|target| target != &name)
+            });
+        }
         if id == SAVE {
             let i = if let Some(i) = index {
                 d.presets[i].1 = d.settings.clone();
@@ -1610,6 +1624,8 @@ pub fn sync_presets(hwnd: HWND, store: &Store) {
     panel.ui.msg(GAME_MODE, CB_SETCURSEL, undo.game_mode, 0);
     panel.ui.msg(GAME_LIST, LB_SETCURSEL, undo.game_row, 0);
     panel.ui.set(GAME_EXE, &undo.game_exe);
+    d.rules.game_follow = undo.game_follow;
+    panel.ui.check(GAME_FOLLOW, undo.follow_checked);
     panel.game_controls(&d);
 }
 
@@ -1784,6 +1800,7 @@ pub(super) fn open_with_layout(
                 media: store.media.clone(),
                 game_auto: store.game_auto,
                 game_rules: store.game_rules.clone(),
+                game_follow: store.game_follow.clone(),
                 shortcuts: store.shortcuts,
             },
             presets,
