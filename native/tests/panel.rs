@@ -4,13 +4,14 @@
 mod panel;
 
 use music_overlay::config::{Settings, Store};
+use music_overlay::shortcut::{KEYS, MODIFIERS, Shortcut, Shortcuts};
 use panel::{Action, id::*};
 use std::sync::{
     Mutex,
     mpsc::{self, Receiver, TryRecvError},
 };
 use windows_sys::Win32::{
-    Foundation::HWND,
+    Foundation::{HWND, RECT},
     UI::{Controls::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
 };
 
@@ -76,6 +77,14 @@ impl Dialog {
             index as isize
         );
         self.command(id, CBN_SELCHANGE);
+    }
+
+    fn modifiers(&self, id: i32, value: u32) {
+        self.combo(id, MODIFIERS.iter().position(|m| m.0 == value).unwrap());
+    }
+
+    fn shortcut_key(&self, id: i32, key: u8) {
+        self.combo(id, 1 + KEYS.iter().position(|&k| k == key).unwrap());
     }
 
     fn select(&self, index: usize) {
@@ -277,6 +286,189 @@ fn startup_failure_restores_the_checkbox_without_retrying() {
         d.closed();
         panel::sync_startup(d.0, !enabled);
     }
+}
+
+#[test]
+fn shortcut_registration_and_edits_survive_refresh_and_failed_saves() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let saved = Shortcuts {
+        toggle: Some(Shortcut {
+            modifiers: MOD_CONTROL | MOD_SHIFT,
+            key: VK_F11 as u8,
+        }),
+        peek: Some(Shortcut {
+            modifiers: MOD_ALT | MOD_SHIFT,
+            key: b'7',
+        }),
+    };
+    let mut store = Store {
+        shortcuts: saved,
+        ..Store::default()
+    };
+    assert!(store.save_preset("Work", Settings::default()));
+    let d = Dialog::open_store(&store, false);
+    d.click(SHORTCUTS);
+    assert_eq!(d.text(SHORTCUTS), "단축키");
+    assert_eq!(d.text(TOGGLE_MODIFIERS), "Ctrl+Shift");
+    assert_eq!(d.text(TOGGLE_KEY), "F11");
+    assert_eq!(d.text(PEEK_KEY), "7");
+    assert!(d.text(SHORTCUT).contains("확인 중"));
+    panel::sync_shortcuts(
+        d.0,
+        Shortcuts {
+            toggle: None,
+            ..saved
+        },
+    );
+    assert!(d.text(SHORTCUT).ends_with("등록 안 됨"));
+    assert!(d.text(TOGGLE_STATUS).contains("Ctrl+Shift+F11"));
+    assert!(!d.text(TOGGLE_STATUS).contains("저장 전"));
+    assert!(d.text(PEEK_STATUS).contains("Alt+Shift+7"));
+    d.modifiers(TOGGLE_MODIFIERS, MOD_CONTROL | MOD_ALT | MOD_SHIFT);
+    d.shortcut_key(TOGGLE_KEY, b'9');
+    d.click(PEEK_CLEAR);
+    d.modifiers(PEEK_MODIFIERS, MOD_CONTROL | MOD_SHIFT);
+    assert_eq!(d.text(PEEK_KEY), "없음");
+    assert!(d.text(PEEK_STATUS).contains("저장 전"));
+    d.quiet();
+
+    d.click(GENERAL);
+    d.combo(LANGUAGE, 1);
+    let english = d.preview();
+    assert_eq!(d.text(SHORTCUTS), "Shortcuts");
+    assert_eq!(d.text(PEEK_KEY), "None");
+    assert_eq!(d.text(PEEK_CLEAR), "Clear");
+    assert!(d.text(SHORTCUT).ends_with("Not registered"));
+    assert!(d.text(TOGGLE_STATUS).contains("Unsaved"));
+    d.click(PRESETS);
+    d.edit(NAME, "New");
+    d.click(SAVE);
+    assert!(matches!(d.action(), Action::SavePreset(_, settings) if settings == english));
+    panel::sync_presets(d.0, &store);
+    d.select(0);
+    d.preview();
+    d.select(3);
+    let settings = d.preview();
+    assert_eq!(settings.language, "ko");
+    d.click(SHORTCUTS);
+    assert_eq!(d.text(PEEK_MODIFIERS), "Ctrl+Shift");
+    d.shortcut_key(PEEK_KEY, VK_F1 as u8);
+    panel::sync_shortcuts(d.0, saved);
+    assert!(d.text(SHORTCUT).ends_with("Ctrl+Shift+F11"));
+    assert_eq!(d.text(TOGGLE_MODIFIERS), "Ctrl+Alt+Shift");
+    assert_eq!(d.text(TOGGLE_KEY), "9");
+    assert!(d.text(TOGGLE_STATUS).contains("저장 전"));
+    d.quiet();
+
+    d.click(IDOK);
+    let Action::Apply(first, rules) = d.1.try_recv().unwrap() else {
+        panic!("apply")
+    };
+    assert_eq!(first, settings);
+    assert_eq!(
+        rules.shortcuts.toggle.unwrap().to_string(),
+        "Ctrl+Alt+Shift+9"
+    );
+    assert_eq!(rules.shortcuts.peek.unwrap().to_string(), "Ctrl+Shift+F1");
+    panel::finish_apply(d.0, false);
+    panel::sync_shortcuts(
+        d.0,
+        Shortcuts {
+            peek: None,
+            ..saved
+        },
+    );
+    assert!(d.text(PEEK_STATUS).contains("등록 안 됨"));
+    assert!(d.text(PEEK_STATUS).contains("저장 전"));
+    assert_eq!(d.text(PEEK_KEY), "F1");
+    d.click(IDOK);
+    assert!(matches!(d.action(), Action::Apply(s, r) if s == first && r == rules));
+    d.closed();
+    panel::sync_shortcuts(d.0, saved);
+}
+
+#[test]
+fn duplicate_shortcuts_block_apply_from_any_page_until_fixed() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let d = Dialog::open(Settings::default(), false);
+    panel::sync_shortcuts(d.0, Shortcuts::default());
+    d.click(SHORTCUTS);
+    assert!(d.text(SHORTCUT).ends_with("Ctrl+Alt+O"));
+    assert_eq!(d.text(TOGGLE_KEY), "O");
+    assert_eq!(d.text(PEEK_KEY), "없음");
+    d.shortcut_key(PEEK_KEY, b'O');
+    assert!(d.text(SHORTCUT_NOTE).contains("서로 다른"));
+    d.click(GENERAL);
+    d.combo(LANGUAGE, 1);
+    d.preview();
+    d.click(IDOK);
+    d.quiet();
+    assert_eq!(unsafe { IsDlgButtonChecked(d.0, SHORTCUTS) }, BST_CHECKED);
+    assert_eq!(unsafe { GetFocus() }, d.item(PEEK_KEY));
+    assert!(d.text(SHORTCUT_NOTE).contains("different"));
+    d.key(PEEK_KEY, VK_RETURN);
+    d.quiet();
+    d.key(PEEK_KEY, VK_DOWN);
+    assert_eq!(d.text(PEEK_KEY), "P");
+    assert!(!d.text(SHORTCUT_NOTE).contains("different"));
+    d.key(PEEK_KEY, VK_RETURN);
+    let Action::Apply(_, rules) = d.action() else {
+        panic!("apply")
+    };
+    assert_eq!(rules.shortcuts.peek.unwrap().to_string(), "Ctrl+Alt+P");
+    d.closed();
+}
+
+#[test]
+fn clear_and_default_work_per_shortcut_and_on_full_reset() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let off = Shortcuts {
+        toggle: None,
+        peek: None,
+    };
+    let d = Dialog::open(Settings::default(), false);
+    panel::sync_shortcuts(d.0, Shortcuts::default());
+    d.click(SHORTCUTS);
+    d.click(TOGGLE_CLEAR);
+    assert_eq!(d.text(TOGGLE_KEY), "없음");
+    assert!(d.text(SHORTCUT).ends_with("Ctrl+Alt+O"));
+    d.click(IDOK);
+    assert!(matches!(d.action(), Action::Apply(_, r) if r.shortcuts == off));
+    d.closed();
+
+    let d = Dialog::open_store(
+        &Store {
+            shortcuts: off,
+            ..Store::default()
+        },
+        false,
+    );
+    panel::sync_shortcuts(d.0, off);
+    d.click(SHORTCUTS);
+    assert!(d.text(SHORTCUT).ends_with("사용 안 함"));
+    assert_eq!(d.text(TOGGLE_KEY), "없음");
+    d.modifiers(TOGGLE_MODIFIERS, MOD_ALT | MOD_SHIFT);
+    d.shortcut_key(TOGGLE_KEY, b'A');
+    d.shortcut_key(PEEK_KEY, b'O');
+    d.click(TOGGLE_DEFAULT);
+    assert_eq!(d.text(TOGGLE_MODIFIERS), "Ctrl+Alt");
+    assert_eq!(d.text(TOGGLE_KEY), "O");
+    assert!(d.text(SHORTCUT_NOTE).contains("서로 다른"));
+    d.click(PEEK_DEFAULT);
+    assert_eq!(d.text(PEEK_KEY), "없음");
+    assert!(!d.text(SHORTCUT_NOTE).contains("서로 다른"));
+    d.click(TOGGLE_CLEAR);
+    d.modifiers(PEEK_MODIFIERS, MOD_ALT | MOD_SHIFT);
+    d.shortcut_key(PEEK_KEY, b'Z');
+    d.quiet();
+    d.click(RESET);
+    assert_eq!(d.preview(), Settings::default());
+    assert_eq!(d.text(PEEK_MODIFIERS), "Ctrl+Alt");
+    assert_eq!(d.text(PEEK_KEY), "없음");
+    assert!(d.text(SHORTCUT).ends_with("사용 안 함"));
+    d.click(IDOK);
+    assert!(matches!(d.action(), Action::Apply(_, r) if r.shortcuts == Shortcuts::default()));
+    d.closed();
 }
 
 #[test]
@@ -851,6 +1043,7 @@ fn page_navigation_and_duration_help_follow_the_selected_language() {
         (LAYOUT, ART),
         (STYLE, FONT),
         (EFFECTS, SHADOW),
+        (SHORTCUTS, TOGGLE_KEY),
         (PRESETS, LIST),
     ];
     for (page, _) in pages {
@@ -910,6 +1103,10 @@ fn arrow_keys_move_the_sidebar_selection_and_wrap_without_applying() {
         (VK_UP, MEDIA, PRIORITY),
         (VK_UP, GENERAL, LANGUAGE),
         (VK_UP, PRESETS, LIST),
+        (VK_UP, SHORTCUTS, PEEK_KEY),
+        (VK_UP, EFFECTS, SHADOW),
+        (VK_DOWN, SHORTCUTS, TOGGLE_KEY),
+        (VK_DOWN, PRESETS, LIST),
         (VK_DOWN, GENERAL, DISPLAY),
     ] {
         d.key(current, key);
@@ -921,6 +1118,145 @@ fn arrow_keys_move_the_sidebar_selection_and_wrap_without_applying() {
     }
     d.key(current, VK_ESCAPE);
     d.closed();
+}
+
+fn assert_shortcut_layout(d: &Dialog) {
+    use windows_sys::Win32::Graphics::Gdi::{IntersectRect, MapWindowPoints};
+    unsafe {
+        let mut client = RECT::default();
+        assert_ne!(GetClientRect(d.0, &mut client), 0);
+        MapWindowPoints(d.0, std::ptr::null_mut(), (&raw mut client).cast(), 2);
+        let mut visible = Vec::new();
+        let mut child = GetWindow(d.0, GW_CHILD);
+        while !child.is_null() {
+            let hwnd = child;
+            child = GetWindow(hwnd, GW_HWNDNEXT);
+            if IsWindowVisible(hwnd) == 0 {
+                continue;
+            }
+            let id = GetDlgCtrlID(hwnd);
+            let mut rect = RECT::default();
+            assert_ne!(GetWindowRect(hwnd, &mut rect), 0);
+            assert!(
+                rect.left >= client.left
+                    && rect.top >= client.top
+                    && rect.right <= client.right
+                    && rect.bottom <= client.bottom
+                    && rect.right > rect.left
+                    && rect.bottom > rect.top,
+                "control {id} outside the dialog"
+            );
+            // Native group boxes intentionally contain their row's controls.
+            if GetWindowLongW(hwnd, GWL_STYLE) & BS_TYPEMASK == BS_GROUPBOX {
+                continue;
+            }
+            for (other, bounds) in &visible {
+                assert_eq!(
+                    IntersectRect(&mut RECT::default(), &rect, bounds),
+                    0,
+                    "controls {id} and {other} overlap"
+                );
+            }
+            visible.push((id, rect));
+        }
+    }
+}
+
+#[test]
+fn shortcut_layout_and_tab_order_in_both_sizes_and_high_contrast() {
+    use windows_sys::Win32::Graphics::Gdi::{
+        RDW_ALLCHILDREN, RDW_INVALIDATE, RDW_UPDATENOW, RedrawWindow,
+    };
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let store = Store {
+        shortcuts: Shortcuts {
+            toggle: Some(Shortcut {
+                modifiers: MOD_CONTROL | MOD_ALT | MOD_SHIFT,
+                key: VK_F11 as u8,
+            }),
+            peek: None,
+        },
+        ..Store::default()
+    };
+    for (compact, styled) in [(false, true), (true, true), (false, false), (true, false)] {
+        let (tx, rx) = mpsc::channel();
+        let hwnd =
+            panel::open_with_layout(&store, vec![], false, tx, Some(compact), styled).unwrap();
+        let d = Dialog(hwnd, rx);
+        panel::sync_shortcuts(hwnd, store.shortcuts);
+        assert!(d.text(SHORTCUT).ends_with("Ctrl+Alt+Shift+F11"));
+        assert_eq!(
+            unsafe { GetDlgItem(hwnd, FRAME + GAME_LIST) }.is_null(),
+            !styled
+        );
+        for (id, count) in [
+            (TOGGLE_MODIFIERS, MODIFIERS.len()),
+            (TOGGLE_KEY, KEYS.len() + 1),
+            (PEEK_MODIFIERS, MODIFIERS.len()),
+            (PEEK_KEY, KEYS.len() + 1),
+        ] {
+            assert_eq!(
+                unsafe { SendMessageW(d.item(id), CB_GETCOUNT, 0, 0) },
+                count as isize
+            );
+        }
+        for english in [false, true] {
+            if english {
+                d.click(GENERAL);
+                d.combo(LANGUAGE, 1);
+                d.preview();
+            }
+            d.click(SHORTCUTS);
+            d.click(TOGGLE_CLEAR);
+            panel::sync_shortcuts(
+                hwnd,
+                Shortcuts {
+                    toggle: None,
+                    peek: None,
+                },
+            );
+            assert_shortcut_layout(&d);
+            let mut previous = SHORTCUTS;
+            for id in [
+                TOGGLE_MODIFIERS,
+                TOGGLE_KEY,
+                TOGGLE_CLEAR,
+                TOGGLE_DEFAULT,
+                PEEK_MODIFIERS,
+                PEEK_KEY,
+                PEEK_CLEAR,
+                PEEK_DEFAULT,
+                RESET,
+                IDOK,
+                IDCANCEL,
+            ] {
+                assert_ne!(unsafe { IsWindowVisible(d.item(id)) }, 0);
+                assert_eq!(
+                    unsafe { GetNextDlgTabItem(hwnd, d.item(previous), 0) },
+                    d.item(id)
+                );
+                assert_eq!(
+                    unsafe { GetNextDlgTabItem(hwnd, d.item(id), 1) },
+                    d.item(previous)
+                );
+                previous = id;
+            }
+            assert_ne!(
+                unsafe {
+                    RedrawWindow(
+                        hwnd,
+                        std::ptr::null(),
+                        std::ptr::null_mut(),
+                        RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW,
+                    )
+                },
+                0
+            );
+            d.quiet();
+        }
+        d.key(PEEK_MODIFIERS, VK_ESCAPE);
+        d.closed();
+    }
 }
 
 #[test]
@@ -973,7 +1309,7 @@ fn repeated_open_close_releases_native_resources() {
         assert_eq!(d.preview().accent, 0x678abc);
         // Exercise the custom paint path before closing, even when the test
         // driver would otherwise destroy the dialog before WM_PAINT runs.
-        for page in [STYLE, EFFECTS, GAMES, PRESETS] {
+        for page in [STYLE, EFFECTS, GAMES, SHORTCUTS, PRESETS] {
             d.click(page);
             assert_ne!(
                 unsafe {

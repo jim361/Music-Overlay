@@ -23,7 +23,10 @@ fn hidden_window_accepts_full_card_before_show() {
 fn register_and_release_global_shortcut() {
     let window = shell::Shell::create(true).unwrap().unwrap();
     for _ in 0..2 {
-        game::register_hotkey(window.hwnd).unwrap();
-        game::unregister_hotkey(window.hwnd);
+        let key = music_overlay::shortcut::Shortcuts::default()
+            .toggle
+            .unwrap();
+        game::register_hotkey(window.hwnd, game::HOTKEY_ID, key).unwrap();
+        game::unregister_hotkey(window.hwnd, game::HOTKEY_ID);
     }
 }

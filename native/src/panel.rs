@@ -3,6 +3,8 @@
 mod appearance;
 #[path = "panel/games.rs"]
 mod games;
+#[path = "panel/shortcuts.rs"]
+mod shortcuts;
 use std::{
     cell::{Cell, RefCell},
     collections::{BTreeSet, HashMap},
@@ -12,6 +14,7 @@ use std::{
 };
 
 use music_overlay::config::{BUILTINS, MediaPolicy, Settings, Store};
+use music_overlay::shortcut::Shortcuts;
 use windows_sys::{
     Win32::{
         Foundation::{HWND, LPARAM, RECT, WPARAM},
@@ -34,6 +37,7 @@ pub struct Rules {
     pub media: MediaPolicy,
     pub game_auto: bool,
     pub game_rules: std::collections::BTreeMap<String, String>,
+    pub shortcuts: Shortcuts,
 }
 
 #[derive(Debug)]
@@ -114,6 +118,18 @@ pub(super) mod id {
     pub const GAME_DELETE: i32 = 92;
     pub const GAME_LIST: i32 = 93;
     pub const MEDIA_NOTE: i32 = 94;
+    pub const SHORTCUTS: i32 = 95;
+    pub const TOGGLE_MODIFIERS: i32 = 110;
+    pub const TOGGLE_KEY: i32 = 111;
+    pub const TOGGLE_CLEAR: i32 = 112;
+    pub const TOGGLE_DEFAULT: i32 = 113;
+    pub const TOGGLE_STATUS: i32 = 114;
+    pub const PEEK_MODIFIERS: i32 = 115;
+    pub const PEEK_KEY: i32 = 116;
+    pub const PEEK_CLEAR: i32 = 117;
+    pub const PEEK_DEFAULT: i32 = 118;
+    pub const PEEK_STATUS: i32 = 119;
+    pub const SHORTCUT_NOTE: i32 = 120;
     pub const SWATCH: i32 = 100; // + color edit ID
     pub const PICK: i32 = 200; // + color edit ID
     pub const SPIN: i32 = 300; // + numeric edit ID
@@ -124,13 +140,12 @@ use id::*;
 type Label = (&'static str, &'static str);
 type Bounds = [i32; 4]; // x, y, width, height in dialog units
 const ALWAYS: i32 = 0;
-const LAST_PAGE: i32 = GAMES;
 const SIDEBAR: i32 = 104;
 const PAGE_X: i32 = SIDEBAR + 8;
 const PAGE_Y: i32 = 18;
 const HEIGHT: i16 = 278;
 const COMPACT_HEIGHT: i16 = 234;
-const PAGES: [(i32, Label, Label); 7] = [
+const PAGES: [(i32, Label, Label); 8] = [
     (
         GENERAL,
         ("일반", "General"),
@@ -177,6 +192,14 @@ const PAGES: [(i32, Label, Label); 7] = [
         (
             "밝은 장면에서도 글자가 잘 보이도록 외곽선과 그림자를 조절하세요.",
             "Adjust outlines and shadows to keep text legible in bright scenes.",
+        ),
+    ),
+    (
+        SHORTCUTS,
+        ("단축키", "Shortcuts"),
+        (
+            "다른 앱을 사용할 때도 작동하는 전역 단축키를 설정하세요.",
+            "Set global shortcuts that work while you use other apps.",
         ),
     ),
     (
@@ -270,8 +293,11 @@ impl Ui {
     }
 
     fn show_page(&self, page: i32) {
+        // Page IDs are stable, but no longer contiguous.
+        for (id, _, _) in PAGES {
+            self.check(id, id == page);
+        }
         unsafe {
-            CheckRadioButton(self.hwnd, GENERAL, LAST_PAGE, page);
             for c in &self.controls {
                 let show = (c.page == ALWAYS || c.page == page)
                     && !(self.styled
@@ -292,7 +318,8 @@ impl Ui {
     ) -> Result<(), String> {
         let [left, top, width, height] = bounds;
         // Page content shares a coordinate system to the right of the navigation.
-        let (left, top) = if (GENERAL..=DIVIDER).contains(&id) {
+        let navigation = matches!(id, GENERAL..=DIVIDER | SHORTCUTS);
+        let (left, top) = if navigation {
             (left, top)
         } else {
             (left + PAGE_X, top + self.page_y())
@@ -347,7 +374,7 @@ impl Ui {
             }
             let font = SendMessageW(self.hwnd, WM_GETFONT, 0, 0);
             SendMessageW(child, WM_SETFONT, font as usize, 0);
-            if self.styled && (GENERAL..=DIVIDER).contains(&id) {
+            if self.styled && navigation {
                 appearance::install(child, appearance::NAV);
             }
         }
@@ -501,9 +528,9 @@ impl Ui {
 
     fn build(&mut self) -> Result<(), String> {
         let (brand, row, height) = if self.compact {
-            (36, 22, i32::from(COMPACT_HEIGHT))
+            (36, 20, i32::from(COMPACT_HEIGHT))
         } else {
-            (44, 26, i32::from(HEIGHT))
+            (44, 23, i32::from(HEIGHT))
         };
         self.add(
             BRAND,
@@ -532,14 +559,7 @@ impl Ui {
             w!("STATIC"),
             WS_GROUP,
             [0, footer, SIDEBAR, height - footer],
-            if self.styled {
-                ("오버레이 표시 전환", "Toggle overlay")
-            } else {
-                (
-                    "오버레이 표시 전환\r\nCtrl + Alt + O",
-                    "Toggle overlay\r\nCtrl + Alt + O",
-                )
-            },
+            EMPTY,
         )?;
         if !self.compact {
             for (page, title, hint) in PAGES {
@@ -738,6 +758,7 @@ impl Ui {
         self.number(SHADOW_DISTANCE, 235, 181, 49)?;
 
         self.games_page()?;
+        self.shortcuts_page()?;
         self.page = PRESETS;
         self.label([12, 41, 136, 12], ("프리셋 미리보기", "Preview a preset"))?;
         self.add(
@@ -941,6 +962,8 @@ struct Panel {
     ui: Ui,
     send: Sender<Action>,
     draft: RefCell<Draft>,
+    saved_shortcuts: Shortcuts,
+    live_shortcuts: Cell<Option<Shortcuts>>,
     swatches: Cell<[u32; 6]>,
     state: Cell<DialogState>,
     app_active: Cell<bool>,
@@ -971,6 +994,7 @@ impl Panel {
         let s = &d.settings;
         self.show_media(d);
         self.show_games(d, None);
+        self.show_shortcuts(d);
         let title = s.tr("Music Overlay 설정", "Music Overlay Settings");
         unsafe {
             SetWindowTextW(ui.hwnd, wide(title).as_ptr());
@@ -1280,8 +1304,13 @@ impl Panel {
         let ui = &self.ui;
         match (id, code) {
             (IDOK, BN_CLICKED) => {
-                if let Some(field) = media_overflow(&d.rules.media) {
-                    ui.show_page(MEDIA);
+                let invalid = media_overflow(&d.rules.media)
+                    .map(|field| (MEDIA, field))
+                    .or_else(|| {
+                        shortcuts::duplicate(d.rules.shortcuts).then_some((SHORTCUTS, PEEK_KEY))
+                    });
+                if let Some((page, field)) = invalid {
+                    ui.show_page(page);
                     unsafe {
                         SendMessageW(ui.hwnd, WM_NEXTDLGCTL, ui.item(field) as usize, 1);
                     }
@@ -1293,8 +1322,9 @@ impl Panel {
                 self.emit(Action::Apply(d.settings.clone(), Box::new(d.rules.clone())));
             }
             (IDCANCEL, BN_CLICKED) => self.defer_close(),
-            (GENERAL..=LAST_PAGE, BN_CLICKED) => ui.show_page(id),
+            (GENERAL..=GAMES | SHORTCUTS, BN_CLICKED) => ui.show_page(id),
             (GAME_AUTO..=GAME_LIST, _) => self.game_command(id, code, d),
+            (TOGGLE_MODIFIERS..=PEEK_DEFAULT, _) => self.shortcut_command(id, code, d),
             (STICKY, BN_CLICKED) => d.rules.media.sticky = ui.checked(STICKY),
             (PRIORITY | EXCLUDED, EN_CHANGE) => {
                 let list = MediaPolicy::draft_app_list(&ui.text(id));
@@ -1351,6 +1381,8 @@ impl Panel {
                 d.settings = Settings::default();
                 d.rules.media = MediaPolicy::default();
                 d.rules.game_auto = false;
+                d.rules.shortcuts = Shortcuts::default();
+                ui.shortcut_modifiers(d.rules.shortcuts);
                 self.preset_list(d, None);
                 self.refresh(d);
                 self.emit(Action::Preview(d.settings.clone()));
@@ -1530,6 +1562,16 @@ pub fn sync_startup(hwnd: HWND, enabled: bool) {
     }
 }
 
+/// Report the actual registrations independently of the saved and edited keys.
+pub fn sync_shortcuts(hwnd: HWND, live: Shortcuts) {
+    if let Some(panel) = find_panel(hwnd) {
+        panel.live_shortcuts.set(Some(live));
+        if let Ok(d) = panel.draft.try_borrow() {
+            panel.shortcut_status(&d);
+        }
+    }
+}
+
 /// Roll back a failed immediate save/delete on the UI thread. Preserve edits
 /// that have not yet been applied, including game rules absent from the store.
 pub fn sync_presets(hwnd: HWND, store: &Store) {
@@ -1651,6 +1693,26 @@ pub fn open(
     startup: bool,
     send: Sender<Action>,
 ) -> Result<HWND, String> {
+    open_with_layout(
+        store,
+        sessions,
+        startup,
+        send,
+        None,
+        !appearance::high_contrast(),
+    )
+}
+
+// Let Win32 tests exercise both dialog sizes and the native high-contrast
+// controls without changing the desktop's work area or accessibility settings.
+pub(super) fn open_with_layout(
+    store: &Store,
+    sessions: Vec<String>,
+    startup: bool,
+    send: Sender<Action>,
+    compact: Option<bool>,
+    styled: bool,
+) -> Result<HWND, String> {
     let settings = store.active.clone();
     let presets = store.choices();
     let mut apps = vec![
@@ -1677,7 +1739,7 @@ pub fn open(
         return Err("InitCommonControlsEx(ICC_UPDOWN_CLASS) failed".into());
     }
     let mut hwnd = create_dialog(false)?;
-    let compact = exceeds_work_area(hwnd);
+    let compact = compact.unwrap_or_else(|| exceeds_work_area(hwnd));
     if compact {
         // Recreate before installing controls or publishing the handle to the caller.
         unsafe { DestroyWindow(hwnd) };
@@ -1685,7 +1747,7 @@ pub fn open(
     }
     let mut ui = Ui {
         hwnd,
-        styled: !appearance::high_contrast(),
+        styled,
         compact,
         controls: Vec::new(),
         page: ALWAYS,
@@ -1701,6 +1763,8 @@ pub fn open(
     let panel = Rc::new(Panel {
         ui,
         send,
+        saved_shortcuts: store.shortcuts,
+        live_shortcuts: Cell::new(None),
         swatches: Cell::new(colors(&settings)),
         state: Cell::new(DialogState::Editing),
         app_active: Cell::new(false),
@@ -1711,6 +1775,7 @@ pub fn open(
                 media: store.media.clone(),
                 game_auto: store.game_auto,
                 game_rules: store.game_rules.clone(),
+                shortcuts: store.shortcuts,
             },
             presets,
             preset_undo: None,
@@ -1720,6 +1785,7 @@ pub fn open(
     {
         let d = panel.draft.borrow();
         panel.ui.check(STARTUP, startup);
+        panel.ui.shortcut_modifiers(store.shortcuts);
         panel.preset_list(&d, None);
         panel.refresh(&d);
         panel.ui.show_page(GENERAL);

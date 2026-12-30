@@ -2,3 +2,4 @@
 pub mod artwork;
 pub mod config;
 pub mod foreground;
+pub mod shortcut;

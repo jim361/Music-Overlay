@@ -6,14 +6,7 @@
 
 UI 스레드에서 `WS_EX_LAYERED | WS_EX_NOACTIVATE`를 지정해 창을 만든 뒤 `game::apply_input(hwnd, settings.click_through)?;`를 호출한다. 옵션이 바뀔 때도 같은 함수를 쓴다. 기존 확장 스타일 중 `WS_EX_TRANSPARENT`만 바뀐다.
 
-창을 만든 뒤 `game::register_hotkey(hwnd)`를 한 번 호출한다. Ctrl+Alt+O를 길게 눌러도 반복 입력을 받지 않는다. 등록에 실패하면 오류를 알리고 트레이로 표시를 전환할 수 있게 한다. 성공한 경우 창을 파괴하기 전에 `game::unregister_hotkey(hwnd);`를 호출한다.
-
-```rust
-if msg == WM_HOTKEY && wparam == game::HOTKEY_ID as usize {
-    // 호출 측에서 표시 상태를 한 번 전환하고 창에 반영한다.
-    return 0;
-}
-```
+창을 만든 뒤 [Hotkeys](../native/src/hotkeys.rs)가 동작별로 단축키를 등록한다. 키를 길게 눌러도 반복 입력을 받지 않는다. 등록에 실패하면 설정과 트레이에 실제 상태를 표시한다. `WM_HOTKEY`의 식별자와 키 조합을 현재 등록과 대조한다. 창 파괴 전 등록 해제와 변경 실패 시 복구는 [파트 25](STAGE-25.md) 참고.
 
 ## 위치 복원
 

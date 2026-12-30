@@ -1,5 +1,6 @@
 use crate::{
     game,
+    hotkeys::{Command, Hotkeys},
     media::{MediaWorker, Snapshot},
     playback::{Playback, has_media},
     profiles::{ProfileChange, Profiles},
@@ -7,6 +8,7 @@ use crate::{
     shell::{self, Shell},
 };
 use music_overlay::config::{Settings, Store};
+use music_overlay::shortcut::Shortcuts;
 use std::{
     io,
     path::PathBuf,
@@ -26,6 +28,8 @@ struct Drag {
 }
 
 pub struct Desktop {
+    // Drop the registrations before their owning window.
+    hotkeys: Hotkeys,
     pub shell: Shell,
     pub store: Store,
     pub preview: Option<Settings>,
@@ -37,7 +41,6 @@ pub struct Desktop {
     profiles: Profiles,
     renderer: Renderer,
     path: Option<PathBuf>,
-    hotkey: bool,
     drag: Option<Drag>,
     dirty: bool,
     last_frame: Option<Instant>,
@@ -90,21 +93,26 @@ impl Desktop {
             worker.notify_window(shell.hwnd as isize);
             Some(worker)
         };
-        let mut hotkey = false;
-        if !isolated {
-            match game::register_hotkey(shell.hwnd) {
-                Ok(()) => hotkey = true,
-                Err(e) => shell::warn(&format!(
-                    "{}\n{e}",
-                    store.active.tr(
-                        "단축키를 등록할 수 없습니다. 트레이 메뉴를 이용하세요.",
-                        "Hotkey unavailable. Use the tray menu."
-                    )
-                )),
-            }
+        let (hotkeys, errors) = Hotkeys::start(
+            if isolated {
+                std::ptr::null_mut()
+            } else {
+                shell.hwnd
+            },
+            store.shortcuts,
+        );
+        if !errors.is_empty() && !isolated {
+            shell::warn(&format!(
+                "{}\n{}",
+                store.active.tr(
+                    "단축키를 등록할 수 없습니다. 트레이의 설정 → 단축키에서 변경하세요.",
+                    "Shortcut unavailable. Open Settings → Shortcuts in the tray to change it.",
+                ),
+                errors.join("\n")
+            ));
         }
         let tray_ok = isolated || shell.notify("Music Overlay", true);
-        if !isolated && !hotkey && !tray_ok {
+        if !isolated && hotkeys.live().toggle.is_none() && !tray_ok {
             return Err(io::Error::other(
                 "The tray and global hotkey are both unavailable.",
             ));
@@ -116,7 +124,7 @@ impl Desktop {
             playback,
             profiles: Profiles::default(),
             path,
-            hotkey,
+            hotkeys,
             renderer: Renderer::new(),
             drag: None,
             running: true,
@@ -169,11 +177,40 @@ impl Desktop {
         self.store = next;
         true
     }
+    pub fn live_shortcuts(&self) -> Shortcuts {
+        self.hotkeys.live()
+    }
+
     pub fn apply(&mut self, mut next: Store) -> bool {
         next.active = next.active.normalized();
         let source_changed = next.active.source != self.store.active.source;
+        let mut replacement = None;
+        if next.shortcuts != self.hotkeys.live() {
+            let hwnd = if self.isolated {
+                std::ptr::null_mut()
+            } else {
+                self.shell.hwnd
+            };
+            match self.hotkeys.prepare(hwnd, next.shortcuts) {
+                Ok(keys) => replacement = Some(keys),
+                // A startup conflict should not prevent unrelated settings changes.
+                Err(_) if next.shortcuts == self.store.shortcuts => {}
+                Err(e) => {
+                    if !self.isolated {
+                        shell::warn(&format!("{}\n{e}", next.active.tr(
+                            "단축키를 등록할 수 없습니다. 기존 설정을 유지합니다. 다른 조합을 선택하세요.",
+                            "Cannot register shortcut. Your previous settings are unchanged. Choose another combination.",
+                        )));
+                    }
+                    return false;
+                }
+            }
+        }
         if !self.commit(next) {
             return false;
+        }
+        if let Some(keys) = replacement {
+            self.hotkeys = keys;
         }
         if let Some(worker) = &self.worker {
             if source_changed {
@@ -407,7 +444,7 @@ impl Desktop {
             self.shell.hwnd,
             current,
             self.shell.visible(),
-            self.hotkey,
+            self.hotkeys.live(),
             &names,
             &labels,
             shell::MenuState {
@@ -418,6 +455,7 @@ impl Desktop {
                 previewing,
                 status: &status,
                 pinned: pin.is_some(),
+                configured: self.store.shortcuts,
             },
         );
         match id {
@@ -499,7 +537,7 @@ impl Desktop {
             shell::TRAY if lp as u32 == WM_RBUTTONUP => return self.menu(),
             shell::OPEN_SETTINGS => return true,
             WM_RBUTTONUP => return self.menu(),
-            WM_HOTKEY if wp == game::HOTKEY_ID as usize => self.toggle(),
+            WM_HOTKEY if self.hotkeys.command(wp, lp) == Some(Command::Toggle) => self.toggle(),
             WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => self.dirty = true,
             WM_LBUTTONDOWN
                 if !self.store.active.locked
@@ -554,9 +592,6 @@ impl Drop for Desktop {
     fn drop(&mut self) {
         // Stop posting media wake-ups before destroying the target HWND.
         drop(self.worker.take());
-        if self.hotkey {
-            game::unregister_hotkey(self.shell.hwnd);
-        }
     }
 }
 
@@ -646,6 +681,36 @@ mod tests {
         assert_eq!(Store::load(&path).unwrap(), next);
         std::fs::remove_file(&path).unwrap();
         std::fs::remove_dir(&tmp).unwrap();
+    }
+
+    #[test]
+    fn shortcut_update_is_atomic_with_settings_and_retry() {
+        let mut app = Desktop::start(true, true).unwrap().unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("overlay-shortcut-save-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("native.json");
+        let temp = path.with_extension(format!("{}.tmp", std::process::id()));
+        app.path = Some(path.clone());
+        let before = app.store.clone();
+        before.save(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let mut new = before.clone();
+        new.shortcuts.peek = new.shortcuts.toggle;
+        new.active.width = 476;
+        assert!(!app.apply(new.clone()));
+        new.shortcuts.toggle = None;
+        std::fs::create_dir(&temp).unwrap();
+        assert!(!app.apply(new.clone()));
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        assert_eq!(app.live_shortcuts(), before.shortcuts);
+        assert_eq!(app.store, before);
+        std::fs::remove_dir(&temp).unwrap();
+        assert!(app.apply(new.clone()));
+        assert_eq!(app.live_shortcuts(), new.shortcuts);
+        assert_eq!(Store::load(&path).unwrap(), new);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::remove_dir(&dir).unwrap();
     }
 
     #[test]

@@ -36,7 +36,8 @@ You can keep the selected session while paused. Use **Pin session** in the tray 
 
 ## Controls
 
-- **Ctrl+Alt+O** or a tray click toggles the overlay. Explicitly hiding the card suppresses future notifications until you show it again. If the shortcut is taken, use the tray.
+- **Ctrl+Alt+O** by default or a tray click toggles the overlay. Explicitly hiding the card suppresses future notifications until you show it again.
+- In **Settings → Shortcuts**, select at least two of Ctrl, Alt and Shift plus a letter, digit or F1–F11. Use **Clear** or **Default** per action, then **OK** to apply. A conflict keeps your previous keys active. Choose another combination or use the tray.
 - Turn off both click-through and position lock in the tray menu and close Settings before dragging. Reset Position restores a visible corner.
 - Choose Auto, Spotify, Chrome, Edge or the current Windows session. By default Auto prefers a playing Spotify session. Fixed browser choices prefer active playback. Sites sharing an app identity may be indistinguishable.
 - The card uses the album cover or media thumbnail supplied by the player, even without an album title. Check **Settings → Layout → Album art** if missing. The record icon is a placeholder when no usable image is available.

@@ -2,6 +2,7 @@
 
 mod desktop;
 mod game;
+mod hotkeys;
 mod media;
 mod panel;
 mod playback;
@@ -50,6 +51,7 @@ fn open_settings(app: &mut Desktop, hwnd: &mut HWND, tx: &mpsc::Sender<Action>) 
     ) {
         Ok(handle) => {
             *hwnd = handle;
+            panel::sync_shortcuts(handle, app.live_shortcuts());
             app.preview(Some(settings));
         }
         Err(e) => shell::warn(&e),
@@ -63,10 +65,13 @@ fn actions(app: &mut Desktop, panel: &mut HWND, rx: &mpsc::Receiver<Action>) {
                 let mut next = app.store.clone();
                 next.active = s;
                 next.media = rules.media;
+                next.shortcuts = rules.shortcuts;
                 next.game_auto = rules.game_auto;
                 next.game_rules = rules.game_rules;
                 next.normalize_rules();
-                panel::finish_apply(*panel, app.apply(next));
+                let saved = app.apply(next);
+                panel::sync_shortcuts(*panel, app.live_shortcuts());
+                panel::finish_apply(*panel, saved);
             }
             Action::SavePreset(name, s) => {
                 let mut next = app.store.clone();

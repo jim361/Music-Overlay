@@ -305,6 +305,7 @@ fn paint(hwnd: HWND, dc: HDC, role: usize, hot: bool) {
             );
         }
         NAV if id == SHORTCUT => {
+            let (action, binding) = label.split_once("\r\n").unwrap_or((&label, ""));
             c.rounded(
                 RECT {
                     left: px(18),
@@ -322,7 +323,7 @@ fn paint(hwnd: HWND, dc: HDC, role: usize, hot: bool) {
                     bottom: mid + px(7),
                     ..bounds
                 },
-                &label,
+                action,
                 0xaab9d8,
                 12,
                 400,
@@ -334,7 +335,7 @@ fn paint(hwnd: HWND, dc: HDC, role: usize, hot: bool) {
                     bottom: h - px(9),
                     ..bounds
                 },
-                "Ctrl  +  Alt  +  O",
+                binding,
                 0xf3f6ff,
                 14,
                 600,
@@ -361,6 +362,7 @@ fn paint(hwnd: HWND, dc: HDC, role: usize, hot: bool) {
                 LAYOUT => "\u{e8a1}",
                 STYLE => "\u{e8d2}",
                 EFFECTS => "\u{e790}",
+                SHORTCUTS => "\u{e765}",
                 _ => "\u{e74e}",
             };
             let tint = if active || pressed {

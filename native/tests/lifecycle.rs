@@ -230,6 +230,19 @@ fn packaged_preview_cancel_apply_and_restart() {
         );
         post(GetDlgItem(dlg, 91), BM_CLICK, 0);
         wait_for(|| SendMessageW(GetDlgItem(dlg, 93), LB_GETCOUNT, 0, 0) == 1);
+        post(dlg, WM_COMMAND, 95);
+        wait_for(|| IsWindowVisible(GetDlgItem(dlg, 110)) != 0);
+        // Set Ctrl+Alt+Shift+F10 and F11 in the child's shortcut editor.
+        for (id, index) in [(110, 3), (111, 46), (115, 3), (116, 47)] {
+            let combo = GetDlgItem(dlg, id);
+            assert_eq!(SendMessageW(combo, CB_SETCURSEL, index, 0), index as isize);
+            SendMessageW(
+                dlg,
+                WM_COMMAND,
+                id as usize | ((CBN_SELCHANGE as usize) << 16),
+                combo as isize,
+            );
+        }
     };
     select_minimal(dlg);
     wait_for(|| width(card) < initial);
@@ -263,6 +276,14 @@ fn packaged_preview_cancel_apply_and_restart() {
     wait_for(|| path.exists() && unsafe { IsWindow(dlg) == 0 });
     let store = Store::load(&path).unwrap();
     assert!(store.game_auto && store.media.sticky);
+    assert_eq!(
+        store.shortcuts.toggle.unwrap().to_string(),
+        "Ctrl+Alt+Shift+F10"
+    );
+    assert_eq!(
+        store.shortcuts.peek.unwrap().to_string(),
+        "Ctrl+Alt+Shift+F11"
+    );
     assert_eq!(store.game_rules["overlaygametest.exe"], "Gaming");
     let saved = store.active;
     assert_eq!(
@@ -283,6 +304,8 @@ fn packaged_preview_cancel_apply_and_restart() {
         assert_eq!(SendMessageW(GetDlgItem(dlg, 83), BM_GETCHECK, 0, 0), 1);
         assert_eq!(SendMessageW(GetDlgItem(dlg, 87), BM_GETCHECK, 0, 0), 1);
         assert_eq!(SendMessageW(GetDlgItem(dlg, 93), LB_GETCOUNT, 0, 0), 1);
+        assert_eq!(SendMessageW(GetDlgItem(dlg, 111), CB_GETCURSEL, 0, 0), 46);
+        assert_eq!(SendMessageW(GetDlgItem(dlg, 116), CB_GETCURSEL, 0, 0), 47);
     }
     post(dlg, WM_CLOSE, 0);
     wait_for(|| unsafe { IsWindow(dlg) == 0 });

@@ -1,3 +1,4 @@
+use music_overlay::shortcut::Shortcut;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
@@ -14,7 +15,7 @@ use windows_sys::Win32::System::Registry::{
     HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_O,
+    MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetWindowLongPtrW, SPI_GETWORKAREA, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
@@ -68,20 +69,25 @@ pub fn apply_input(hwnd: HWND, click_through: bool) -> Result<(), String> {
 }
 
 pub const HOTKEY_ID: i32 = 0x4D4F;
-const HOTKEY_MODIFIERS: u32 = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+fn hotkey_flags(key: Shortcut) -> u32 {
+    key.modifiers | MOD_NOREPEAT
+}
 
-/// Bind Ctrl+Alt+O to this window. Its WM_HOTKEY handler controls visibility.
+/// Register only a validated combination owned by this window.
 #[allow(
     clippy::not_unsafe_ptr_arg_deref,
     reason = "HWND is an opaque Win32 handle"
 )]
-pub fn register_hotkey(hwnd: HWND) -> Result<(), String> {
+pub fn register_hotkey(hwnd: HWND, id: i32, key: Shortcut) -> Result<(), String> {
     // A null HWND would register the hotkey on the calling thread instead.
     if hwnd.is_null() {
         return Err("RegisterHotKey: missing overlay window".into());
     }
-    if unsafe { RegisterHotKey(hwnd, HOTKEY_ID, HOTKEY_MODIFIERS, VK_O.into()) } == 0 {
-        return Err(format!("Ctrl+Alt+O: {}", io::Error::last_os_error()));
+    if !key.valid() {
+        return Err("Invalid shortcut".into());
+    }
+    if unsafe { RegisterHotKey(hwnd, id, hotkey_flags(key), key.key.into()) } == 0 {
+        return Err(format!("{key} ({})", io::Error::last_os_error()));
     }
     Ok(())
 }
@@ -90,9 +96,9 @@ pub fn register_hotkey(hwnd: HWND) -> Result<(), String> {
     clippy::not_unsafe_ptr_arg_deref,
     reason = "HWND is an opaque Win32 handle"
 )]
-pub fn unregister_hotkey(hwnd: HWND) {
+pub fn unregister_hotkey(hwnd: HWND, id: i32) {
     if !hwnd.is_null() {
-        unsafe { UnregisterHotKey(hwnd, HOTKEY_ID) };
+        unsafe { UnregisterHotKey(hwnd, id) };
     }
 }
 

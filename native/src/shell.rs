@@ -1,6 +1,7 @@
 //! Win32 resources live on the UI thread. The window procedure never borrows
 //! the application, even if Shell_NotifyIcon or a popup sends a nested message.
 use music_overlay::config::Settings;
+use music_overlay::shortcut::{Shortcut, Shortcuts};
 use std::{
     cell::RefCell,
     io,
@@ -308,6 +309,7 @@ pub struct MenuState<'a> {
     pub previewing: bool,
     pub status: &'a [String],
     pub pinned: bool,
+    pub configured: Shortcuts,
 }
 
 impl MenuState<'_> {
@@ -325,11 +327,25 @@ impl MenuState<'_> {
     }
 }
 
+fn command_label(
+    s: &Settings,
+    action: &str,
+    saved: Option<Shortcut>,
+    live: Option<Shortcut>,
+) -> String {
+    let key = match live {
+        Some(key) => key.to_string(),
+        None if saved.is_some() => s.tr("등록 안 됨", "Not registered").into(),
+        None => s.tr("키 없음", "No shortcut").into(),
+    };
+    format!("{action}\t{key}")
+}
+
 pub fn menu(
     hwnd: HWND,
     s: &Settings,
     visible: bool,
-    hotkey: bool,
+    live: Shortcuts,
     presets: &[String],
     sessions: &[(String, bool)],
     game: MenuState<'_>,
@@ -367,7 +383,7 @@ pub fn menu(
         item(
             menu,
             command,
-            &format!("{label}{}", if hotkey { "\tCtrl+Alt+O" } else { "" }),
+            &command_label(s, label, game.configured.toggle, live.toggle),
             false,
         );
         item(menu, CMD_SETTINGS, tr("설정…", "Settings…"), false);
@@ -495,6 +511,7 @@ mod tests {
             previewing: true,
             status: &[],
             pinned: false,
+            configured: Shortcuts::default(),
         };
         for command in [
             CMD_GAME_AUTO,

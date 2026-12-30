@@ -27,7 +27,10 @@ fn click_through_changes_only_the_transparent_bit() {
 #[test]
 fn hotkey_binding_uses_application_id_and_no_repeat() {
     assert!((0..=0xbfff).contains(&HOTKEY_ID));
-    assert_eq!(HOTKEY_MODIFIERS, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT);
+    let key = music_overlay::shortcut::Shortcuts::default()
+        .toggle
+        .unwrap();
+    assert_eq!(hotkey_flags(key), key.modifiers | MOD_NOREPEAT);
 }
 
 #[test]

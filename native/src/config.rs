@@ -310,6 +310,7 @@ impl MediaPolicy {
 #[serde(default)]
 pub struct Store {
     pub active: Settings,
+    pub shortcuts: crate::shortcut::Shortcuts,
     pub custom: BTreeMap<String, Settings>,
     pub media: MediaPolicy,
     pub game_auto: bool,
@@ -371,6 +372,7 @@ impl Store {
             Ok(json) => {
                 let mut store: Self = serde_json::from_str(&json)?;
                 store.active = store.active.normalized();
+                store.shortcuts.sanitize();
                 store.media.priority = MediaPolicy::app_list(&store.media.priority.join(","));
                 store.media.excluded = MediaPolicy::app_list(&store.media.excluded.join(","));
                 store.custom.retain(|name, s| {
