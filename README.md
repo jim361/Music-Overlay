@@ -8,7 +8,7 @@
 
 **Alt+Tab 없이 게임 화면 위에서 확인하는 곡 제목과 앨범 아트**
 
-**v0.8.0 개발판** · [트레이 상태 안내](docs/STAGE-24.md) · [단축키 설정](docs/STAGE-25.md) · [현재 곡 다시 보기](docs/STAGE-26.md) · [진행표](docs/TASKS-v0.8.md)
+**v0.8.0 개발판** · [실행 중인 게임 등록](docs/STAGE-27.md) · [게임 화면 따라가기](docs/STAGE-28.md) · [플레이어 호환성](docs/STAGE-29.md) · [진행표](docs/TASKS-v0.8.md)
 
 [Rust 소스](native) · [사용 가이드](README.ko.md) · [성능 측정](docs/VALIDATION.md) · [Windows 빌드](https://github.com/jim361/Music-Overlay/actions/workflows/windows-build.yml)
 

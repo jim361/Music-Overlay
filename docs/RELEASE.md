@@ -42,12 +42,19 @@ cargo test --locked --test media_burst -- --ignored --test-threads=1 --nocapture
 cargo test --locked --test media --test render --test session_picker --test artwork -- --ignored --test-threads=1 --nocapture
 cargo test --locked --bin music-overlay live_game_rules -- --ignored --test-threads=1
 cargo test --locked --bin music-overlay live_collision -- --ignored --test-threads=1
-cargo test --locked --test window -- --ignored --test-threads=1
+cargo test --locked --test window -- register_and_release --ignored --test-threads=1
 cargo test --locked --test lifecycle -- --ignored --test-threads=1
 Set-Location ..
 ```
 
 세션 선택과 표지 검사는 대표 이미지가 있는 실제 미디어 세션을 준비한다. 활성 창 검사는 일반 앱 하나를 앞에 두고 진행한다. 테스트 창은 숨긴 상태로 전면 앱에만 임시 규칙을 적용한다. 설정 파일을 변경하거나 앱에 입력을 보내지 않는다.
+
+저장소 루트에서 [플레이어별 읽기 검사](STAGE-29.md) 실행. 진단 명령의 성공 여부와 각 앱의 결과는 별개다. 모니터 2대 이상 연결 시 [숨김 창 이동 검사](STAGE-28.md)도 진행한다.
+
+```powershell
+cargo test --locked --manifest-path native/Cargo.toml --test live_media -- --ignored --nocapture
+cargo test --locked --manifest-path native/Cargo.toml --test window -- move_hidden --ignored --test-threads=1
+```
 
 Spotify와 Chrome 양쪽에서 제목과 표지 정보가 제공되는 경우에만 저장소 루트에서 다음 검사를 추가 실행한다. 테스트용 미디어 워커의 세션 선택만 20회 바꾼다.
 

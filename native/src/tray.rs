@@ -155,6 +155,40 @@ mod tests {
     }
 
     #[test]
+    fn session_exit_clears_replay_until_the_replacement_has_metadata() {
+        let mut p = Playback::default();
+        let s = Settings::default().preset("Gaming");
+        let now = Instant::now();
+        let row = SessionInfo {
+            id: 2,
+            app: "Chrome".into(),
+            title: String::new(),
+            playing: true,
+            selected: true,
+            pinned: false,
+        };
+        let hint = |p: &Playback, rows: &[SessionInfo]| {
+            status(&s, p, Some("Gaming"), false, rows, None, now)[1].clone()
+        };
+        let song = |title: &str| Snapshot {
+            title: title.into(),
+            source: "Chrome".into(),
+            playing: true,
+            ..Snapshot::default()
+        };
+        p.sample(song("A"), now);
+        assert!(p.can_peek(&s));
+        p.sample(Snapshot::default(), now);
+        assert!(!p.peek(&s, now));
+        assert!(hint(&p, &[]).starts_with("세션 없음"));
+        let rows = [row];
+        assert!(hint(&p, &rows).starts_with("곡 정보 대기"));
+        p.sample(song("B"), now);
+        assert!(p.can_peek(&s));
+        assert!(hint(&p, &rows).contains("표시 중"));
+    }
+
+    #[test]
     fn pin_wait_is_distinct_from_idle_and_source_filter_in_english() {
         let s = Settings {
             language: "en".into(),

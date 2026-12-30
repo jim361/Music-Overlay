@@ -39,6 +39,8 @@ In **Settings → Media**, set app priority and exclusions for Auto. Each list h
 
 You can keep the selected session while paused. Use **Pin session** in the tray to follow a specific session. The dot marks the selected session and a check marks a pin. Choose **Follow source** to release it. Pins expire when the session or overlay closes. A temporary playback status error on the pinned session pauses updates until recovery. Browser tabs sharing a single Windows session cannot be selected separately.
 
+Closing a pinned tab restores your source rules. The previous title and artwork clear while the next session loads. The tray can show **Waiting for track** during this interval. **Show current track again** becomes available again once the new track meets your notification settings.
+
 ## Controls
 
 - Missed a track change? Right-click the tray and select **Show current track again**. This restarts the display timer (five seconds in Gaming) without silencing future notifications. Its shortcut starts unassigned. Choose one under **Settings → Shortcuts**.

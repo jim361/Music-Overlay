@@ -215,6 +215,18 @@ impl State {
             self.last_live = None;
         }
     }
+
+    fn publish(&mut self, sample: Sample) {
+        self.last_live = sample.snapshot.has_media().then(Instant::now);
+        if self.latest.replace(sample).is_none() && self.notify_window != 0 {
+            // Wake the message loop once per pending batch. No pointers or
+            // content cross the queue. A periodic timer covers failed posts.
+            use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
+            unsafe {
+                PostMessageW(self.notify_window as _, WM_APP + 3, 0, 0);
+            }
+        }
+    }
 }
 
 struct Shared {
@@ -296,19 +308,18 @@ impl Shared {
         active(&mut state)
     }
 
-    fn publish(&self, request: &Request, sample: Sample) {
+    fn publish(&self, request: &Request, sample: Sample) -> bool {
         let mut state = self.lock();
-        if !state.stopped && request.generation == state.request.generation {
-            state.last_live = sample.snapshot.has_media().then(Instant::now);
-            if state.latest.replace(sample).is_none() && state.notify_window != 0 {
-                // Wake the message loop once per pending batch. No pointers or
-                // content cross the queue. A periodic timer covers failed posts.
-                use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
-                unsafe {
-                    PostMessageW(state.notify_window as _, WM_APP + 3, 0, 0);
-                }
-            }
+        // MEDIA or a refresh can arrive during a synchronous call or decode,
+        // after the last cancellation check. Commit only the current read.
+        if state.stopped
+            || request.generation != state.request.generation
+            || state.request.events & REPLACE_READ != 0
+        {
+            return false;
         }
+        state.publish(sample);
+        true
     }
 
     fn publish_sessions(
@@ -323,6 +334,18 @@ impl Shared {
         }
         if clear_pin {
             state.request.pin = None;
+        }
+        // Retire the previous sample with the session list, before a slow
+        // fallback read. An unreadable pin still waits for recovery or expiry.
+        let clear = match sessions.iter().find(|s| s.selected) {
+            None => state.request.pin.is_none(),
+            Some(new) => {
+                state.last_live.is_some()
+                    && (clear_pin || state.sessions.iter().any(|s| s.selected && s.id != new.id))
+            }
+        };
+        if clear {
+            state.publish(Sample::default());
         }
         state.sessions = sessions;
         state.sessions_at = Some(Instant::now());
@@ -523,7 +546,6 @@ fn run(shared: Arc<Shared>) {
             shared.pause(&request, Duration::from_millis(35), MANUAL);
         } else {
             if shared.publish_sessions(&request, Arc::default(), true) {
-                shared.publish(&request, Sample::default());
                 monitor = None;
                 shared.pause(&request, TICK, MANUAL);
             }
@@ -841,10 +863,6 @@ impl Monitor {
         }
         if let Some(selected) = &mut self.selected {
             selected.subscribe(shared);
-        } else if !selection.waiting_for_pin() {
-            // Only a completed scan can confirm absence. Late MEDIA/CLOCK
-            // callbacks after dropping the previous subscription cannot.
-            shared.publish(request, Sample::default());
         }
         Some(selection)
     }
@@ -941,6 +959,9 @@ impl Monitor {
         let periodic = Instant::now() >= self.scan_at;
         let scan = request.needs_scan(periodic);
         let previous = self.selected.as_ref().map(|s| s.choice.id);
+        // An empty or failed metadata read clears the snapshot, including its
+        // playing bit. Detect the transition from the actual session status.
+        let was_playing = self.selected.as_ref().is_some_and(|s| s.choice.playing);
         if scan {
             let selection = self.scan(shared, request)?;
             if selection.waiting_for_pin() {
@@ -962,7 +983,7 @@ impl Monitor {
             let plan = ReadPlan::new(
                 request.events,
                 periodic || previous != selected_id,
-                &selected.sample.snapshot,
+                was_playing,
                 selected.choice.playing,
                 &selected.retry,
                 now,
@@ -977,10 +998,9 @@ impl Monitor {
             {
                 let art = match selected.update(shared, request, plan) {
                     Some(art) => art,
-                    None if shared.pause(request, Duration::ZERO, REPLACE_READ) => {
+                    None if shared.publish(request, Sample::default()) => {
                         selected.sample = Sample::default();
                         selected.retry = ArtRetry::default();
-                        shared.publish(request, Sample::default());
                         None
                     }
                     None => return Some(Instant::now()),
@@ -1035,14 +1055,14 @@ impl ReadPlan {
     fn new(
         events: u8,
         poll: bool,
-        previous: &Snapshot,
+        was_playing: bool,
         playing: bool,
         retry: &ArtRetry,
         now: Instant,
     ) -> Self {
         // PlaybackInfoChanged can precede MediaPropertiesChanged. Check the
         // cached paused track before publishing it as playing for the first time.
-        let starting = playing && !previous.playing && previous.has_media();
+        let starting = playing && !was_playing;
         if events & MANUAL != 0 || retry.due(events, poll, now) {
             Self::Cover
         } else if poll || starting || events & MEDIA != 0 {
@@ -1119,6 +1139,7 @@ impl Selected {
         next.duration = duration;
         next.playing = choice.playing;
         next.rate = choice.rate;
+        let mut retry = self.retry;
         let mut art = None;
         if plan != ReadPlan::Timeline {
             let props = complete!(
@@ -1131,24 +1152,24 @@ impl Selected {
             next.title = props.Title().unwrap_or_default().to_string_lossy();
             next.artist = props.Artist().unwrap_or_default().to_string_lossy();
             next.album = props.AlbumTitle().unwrap_or_default().to_string_lossy();
-            if !next.has_media() {
-                self.sample = Sample::default();
-                self.retry = ArtRetry::default();
-                shared.publish(request, Sample::default());
-                return Some(None);
-            }
-            if plan.prepare_cover(&self.sample.snapshot, &mut next, &mut self.retry) {
+            if next.has_media() && plan.prepare_cover(&self.sample.snapshot, &mut next, &mut retry)
+            {
                 art = Some(props);
             }
         }
         if !next.has_media() {
             next = Snapshot::default();
+            retry = ArtRetry::default();
         }
-        self.sample = Sample {
+        let sample = Sample {
             snapshot: next,
             measured_at,
         };
-        shared.publish(request, self.sample.clone());
+        if !shared.publish(request, sample.clone()) {
+            return None;
+        }
+        self.sample = sample;
+        self.retry = retry;
         Some(art)
     }
 
@@ -1158,12 +1179,14 @@ impl Selected {
             .ok()
             .and_then(|reference| thumbnail(shared, request, &reference));
         if shared.pause(request, Duration::ZERO, REPLACE_READ) {
-            self.retry.accept(
-                &mut self.sample.snapshot.art,
-                art.as_deref(),
-                Instant::now(),
-            );
-            shared.publish(request, self.sample.clone());
+            let mut sample = self.sample.clone();
+            let mut retry = self.retry;
+            retry.accept(&mut sample.snapshot.art, art.as_deref(), Instant::now());
+            let cover = sample.snapshot.art.clone();
+            if shared.publish(request, sample) {
+                self.sample.snapshot.art = cover;
+                self.retry = retry;
+            }
         }
     }
 }
@@ -1173,7 +1196,7 @@ fn same_track(a: &Snapshot, b: &Snapshot) -> bool {
     a.source == b.source && a.title == b.title && a.artist == b.artist && a.album == b.album
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct ArtRetry {
     attempt: usize,
     at: Option<Instant>,

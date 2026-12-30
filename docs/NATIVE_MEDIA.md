@@ -1,4 +1,4 @@
-# v0.7.1 네이티브 미디어 엔진
+# v0.8.0 네이티브 미디어 엔진
 
 `native/src/media.rs`는 전용 MTA 스레드에서 Windows GSMTC를 읽는다. 재생을 제어하거나 곡 정보와 표지를 파일이나 로그에 남기지 않는다.
 
@@ -62,6 +62,9 @@ worker.refresh();
 | `MANUAL` 사용자 요청 | 세션을 탐색하고 곡 정보와 표지를 다시 읽는다. 소스·정책·고정 변경은 요청 세대를 바꿔 이전 결과를 차단한다. 워커 종료와 세대 변경은 이벤트 종류와 관계없이 대기를 중단한다. |
 
 ## 표지와 복구
+
+- [파트 29 호환성 검사](STAGE-29.md) · 고정 종료 또는 선택 ID 변경 시 세션 목록 교체와 함께 이전 결과 제거. 같은 앱의 순서만 변경된 경우 유지. 이전 재생 상태는 직전 세션 조회에서 가져와 곡 정보가 비어 있던 세션도 재생 시작 즉시 재조회
+- 표지 디코딩 후 게시 직전에 세대와 대기 중인 `MEDIA`·`MANUAL` 신호 재검사. 교체된 읽기의 이미지와 재시도 상태는 모두 폐기. `SCAN`·`CLOCK`만 대기 중이면 정상 게시
 
 - 선택한 콘텐츠의 [Windows Thumbnail](https://learn.microsoft.com/en-us/uwp/api/windows.media.control.globalsystemmediatransportcontrolssessionmediaproperties.thumbnail?view=winrt-26100)을 최대 8 MiB까지 읽는다. 음악 앱의 앨범 재킷과 브라우저의 대표 이미지가 같은 필드로 전달된다. 앨범명이 필요하지 않으며 다른 세션의 이미지를 가져오지 않는다.
 - 선택 세션이 바뀌거나 앱 ID·제목·가수·앨범 중 하나가 달라지면 이전 표지와 재시도 기록을 지우고 텍스트를 먼저 전달한다.

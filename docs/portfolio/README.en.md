@@ -8,7 +8,7 @@
 
 **See what’s playing without switching away from your game**
 
-**v0.8.0 development build** · [Tray status, configurable shortcuts and showing the current track again](../../README.en.md) · [Development checklist (KO)](../TASKS-v0.8.md)
+**v0.8.0 development build** · [Pick running games and follow their monitor](../../README.en.md#game-rules) · [Player compatibility (KO)](../STAGE-29.md) · [Development checklist (KO)](../TASKS-v0.8.md)
 
 [Rust source](../../native) · [User guide](../../README.en.md) · [Benchmarks](../../docs/VALIDATION.md) · [Build log](https://github.com/jim361/Music-Overlay/actions/workflows/windows-build.yml)
 

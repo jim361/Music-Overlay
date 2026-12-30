@@ -359,20 +359,95 @@ fn scan_starting_playback_checks_the_paused_track_before_announcing_it() {
     let mut retry = ArtRetry::default();
     retry.record(now, true);
 
-    let plan = ReadPlan::new(SCAN, false, &paused, true, &retry, now);
+    let plan = ReadPlan::new(SCAN, false, paused.playing, true, &retry, now);
     assert_eq!(plan, ReadPlan::Metadata);
     let mut playing = paused.clone();
     playing.playing = true;
     assert!(!plan.prepare_cover(&paused, &mut playing, &mut retry));
     assert_eq!(playing.art, paused.art);
     assert_eq!(
-        ReadPlan::new(SCAN, false, &playing, true, &retry, now),
+        ReadPlan::new(SCAN, false, playing.playing, true, &retry, now),
         ReadPlan::Timeline
     );
 
     playing.title = "B".into();
     assert!(plan.prepare_cover(&paused, &mut playing, &mut retry));
     assert!(playing.art.is_none());
+}
+
+#[test]
+fn playback_start_after_empty_metadata_reads_the_track_without_waiting_for_a_poll() {
+    let empty = Snapshot::default();
+    let mut retry = ArtRetry::default();
+    let now = Instant::now();
+    let plan = ReadPlan::new(SCAN, false, empty.playing, true, &retry, now);
+    assert_eq!(plan, ReadPlan::Metadata);
+    let mut next = fake_track("First");
+    assert!(plan.prepare_cover(&empty, &mut next, &mut retry));
+    // An unrelated scan while already playing must not repeatedly read an
+    // empty provider just because the published snapshot was reset.
+    assert_eq!(
+        ReadPlan::new(SCAN, false, true, true, &retry, now),
+        ReadPlan::Timeline
+    );
+}
+
+#[test]
+fn playback_first_then_missing_truncated_and_replaced_covers_recover_on_schedule() {
+    let png = |red| {
+        let mut data = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([red, 20, 30, 255]))
+            .write_to(&mut data, image::ImageFormat::Png)
+            .unwrap();
+        data.into_inner()
+    };
+    let start = Instant::now();
+    let mut retry = ArtRetry::default();
+    let mut paused = fake_track("A");
+    retry.accept(&mut paused.art, Some(&png(1)), start);
+    assert!(paused.art.is_some());
+
+    let mut playing = paused.clone();
+    playing.playing = true;
+    playing.title = "B".into();
+    let first = ReadPlan::new(SCAN, false, paused.playing, true, &retry, start);
+    assert_eq!(first, ReadPlan::Metadata);
+    assert!(first.prepare_cover(&paused, &mut playing, &mut retry));
+    assert!(playing.art.is_none());
+    let replacement = png(2);
+    retry.accept(&mut playing.art, None, start);
+    let after = |ms| start + Duration::from_millis(ms);
+    for (ms, bytes) in [(350, &replacement[..20]), (1350, &replacement[..])] {
+        assert_eq!(retry.at, Some(after(ms)));
+        assert_eq!(
+            ReadPlan::new(MEDIA, false, playing.playing, true, &retry, after(ms - 1)),
+            ReadPlan::Metadata
+        );
+        let plan = ReadPlan::new(0, false, playing.playing, true, &retry, after(ms));
+        assert_eq!(plan, ReadPlan::Cover);
+        assert!(playing.art.is_none());
+        retry.accept(&mut playing.art, Some(bytes), after(ms));
+    }
+    let valid = playing.art.clone().unwrap();
+    assert_eq!(valid.get_pixel(0, 0)[0], 2);
+    assert_eq!((retry.at, retry.attempt), (None, 0));
+
+    // A second update changes only the cover. Preserve B while its replacement is broken.
+    let plan = ReadPlan::new(
+        MEDIA | SCAN,
+        false,
+        playing.playing,
+        true,
+        &retry,
+        after(1400),
+    );
+    assert!(plan.prepare_cover(&playing.clone(), &mut playing, &mut retry));
+    retry.accept(&mut playing.art, Some(b"broken"), after(1400));
+    assert!(Arc::ptr_eq(playing.art.as_ref().unwrap(), &valid));
+    assert_eq!(retry.at, Some(after(1750)));
+    retry.accept(&mut playing.art, Some(&png(3)), after(1750));
+    assert_eq!(playing.art.unwrap().get_pixel(0, 0)[0], 3);
+    assert_eq!((retry.at, retry.attempt), (None, 0));
 }
 
 #[test]
@@ -388,7 +463,7 @@ fn growing_stream_keeps_its_cover_and_backoff_but_a_new_track_clears_both() {
         let mut next = track.clone();
         next.duration += 1.0;
         next.position += 1.0;
-        let plan = ReadPlan::new(CLOCK, second % 3 == 0, &track, false, &retry, now);
+        let plan = ReadPlan::new(CLOCK, second % 3 == 0, track.playing, false, &retry, now);
         if second % 3 == 0 {
             assert_eq!(plan, ReadPlan::Metadata);
             assert!(!plan.prepare_cover(&track, &mut next, &mut retry));
@@ -495,7 +570,7 @@ fn scan_storm_keeps_periodic_metadata_and_picks_up_a_silent_track_change() {
         let now = start + Duration::from_millis(tick * 100);
         let periodic = now >= deadline;
         deadline = next_scan(deadline, now, periodic, false);
-        let plan = ReadPlan::new(SCAN, periodic, &track, false, &retry, now);
+        let plan = ReadPlan::new(SCAN, periodic, track.playing, false, &retry, now);
         if plan == ReadPlan::Timeline {
             continue;
         }
@@ -534,7 +609,14 @@ fn scan_storm_cannot_cancel_same_title_cover_or_starve_publication() {
     shared.signal(SCAN);
     let request = shared.next(Instant::now()).unwrap();
     let mut retry = ArtRetry::default();
-    let plan = ReadPlan::new(request.events, false, &old, false, &retry, Instant::now());
+    let plan = ReadPlan::new(
+        request.events,
+        false,
+        old.playing,
+        false,
+        &retry,
+        Instant::now(),
+    );
     for _ in 0..100 {
         shared.signal(SCAN);
         assert!(shared.pause(&request, Duration::ZERO, REPLACE_READ));
@@ -589,7 +671,7 @@ fn timeline_only_provider_rechecks_the_same_cover_on_bounded_periodic_polls() {
         if periodic {
             deadline = next_scan(deadline, now, true, false);
         }
-        let plan = ReadPlan::new(CLOCK, periodic, &track, true, &retry, now);
+        let plan = ReadPlan::new(CLOCK, periodic, track.playing, true, &retry, now);
         assert_eq!(plan == ReadPlan::Timeline, !periodic);
         let mut next = track.clone();
         next.position += 1.0;
@@ -614,7 +696,7 @@ fn corrupt_cover_media_burst_respects_backoff_but_manual_and_new_tracks_bypass_i
     let mut reads = Vec::new();
     for tick in 0..50 {
         let now = start + Duration::from_millis(tick * 100);
-        let plan = ReadPlan::new(MEDIA, tick == 30, &track, false, &retry, now);
+        let plan = ReadPlan::new(MEDIA, tick == 30, track.playing, false, &retry, now);
         assert_ne!(plan, ReadPlan::Timeline);
         let mut next = track.clone();
         if plan.prepare_cover(&track, &mut next, &mut retry) {
@@ -629,15 +711,15 @@ fn corrupt_cover_media_burst_respects_backoff_but_manual_and_new_tracks_bypass_i
     let now = start + Duration::from_secs(5);
     for events in [MANUAL, MANUAL | MEDIA] {
         assert_eq!(
-            ReadPlan::new(events, false, &track, false, &retry, now),
+            ReadPlan::new(events, false, track.playing, false, &retry, now),
             ReadPlan::Cover
         );
     }
     assert_eq!(
-        ReadPlan::new(0, false, &track, false, &retry, retry.at.unwrap()),
+        ReadPlan::new(0, false, track.playing, false, &retry, retry.at.unwrap()),
         ReadPlan::Cover
     );
-    let plan = ReadPlan::new(MEDIA, false, &track, false, &retry, now);
+    let plan = ReadPlan::new(MEDIA, false, track.playing, false, &retry, now);
     assert_eq!(plan, ReadPlan::Metadata);
     let mut next = track.clone();
     next.artist = "New artist".into();
@@ -646,7 +728,7 @@ fn corrupt_cover_media_burst_respects_backoff_but_manual_and_new_tracks_bypass_i
     assert_eq!((retry.at, retry.attempt), (None, 0));
     retry.record(now, true);
     assert_eq!(
-        ReadPlan::new(MEDIA, false, &next, false, &retry, now),
+        ReadPlan::new(MEDIA, false, next.playing, false, &retry, now),
         ReadPlan::Cover
     );
 }
@@ -683,6 +765,34 @@ fn new_track_interrupts_a_cover_read_but_clock_events_do_not() {
     assert!(!shared.pause(&request, Duration::ZERO, REPLACE_READ));
     assert!(shared.pause(&request, Duration::ZERO, 0));
     assert_eq!(shared.next(Instant::now()).unwrap().events, CLOCK | MEDIA);
+}
+
+#[test]
+fn media_arriving_during_cover_decode_rejects_the_completed_old_image() {
+    let shared = Arc::new(Shared::new(Source::Auto));
+    let worker = MediaWorker {
+        shared: shared.clone(),
+    };
+    let request = shared.next(Instant::now()).unwrap();
+    let mut sample = fake_sample("A");
+    shared.publish(&request, sample.clone());
+    assert_eq!(worker.try_recv(), Some(fake_track("A")));
+    let last = shared.lock().last_live;
+
+    // The stream read finished. A replacement arrives after the last I/O
+    // cancellation check, before the decoder can publish the old image.
+    assert!(shared.pause(&request, Duration::ZERO, REPLACE_READ));
+    shared.signal(MEDIA);
+    sample.snapshot.art = Some(Arc::new(image::RgbaImage::new(2, 2)));
+    shared.publish(&request, sample);
+    assert!(worker.try_recv().is_none());
+    assert_eq!(shared.lock().last_live, last);
+
+    let replacement = shared.next(Instant::now()).unwrap();
+    assert_eq!(replacement.events, MEDIA);
+    shared.signal(SCAN | CLOCK);
+    shared.publish(&replacement, fake_sample("B"));
+    assert_eq!(worker.try_recv(), Some(fake_track("B")));
 }
 
 #[test]
@@ -737,6 +847,130 @@ fn menu_session(id: u64) -> SessionInfo {
         selected: true,
         pinned: false,
     }
+}
+
+#[test]
+fn twenty_simulated_spotify_chrome_switches_reject_old_covers_and_clear_on_exit() {
+    let shared = Arc::new(Shared::new(Source::Auto));
+    let worker = MediaWorker {
+        shared: shared.clone(),
+    };
+    let mut request = shared.next(Instant::now()).unwrap();
+    let mut rows = [menu_session(1), menu_session(2)];
+    rows[0].app = "Spotify".into();
+    rows[1].selected = false;
+    assert!(shared.publish_sessions(&request, rows.clone().into(), false));
+    for i in 0..20 {
+        let index = 1 - i % 2;
+        let old = request;
+        worker.pin(Some(rows[index].id));
+        request = shared.next(Instant::now()).unwrap();
+        let chosen = choose_session(
+            &request,
+            None,
+            [
+                candidate(1, "spotify", Status::Playing, true),
+                candidate(2, "chrome", Status::Playing, false),
+            ],
+        );
+        assert_eq!(chosen.index, Some(index));
+        rows[index].selected = true;
+        rows[1 - index].selected = false;
+        assert!(shared.publish_sessions(&request, rows.clone().into(), false));
+        assert_eq!(worker.try_recv(), Some(Snapshot::default()));
+        let mut sample = fake_sample("Shared title");
+        sample.snapshot.source.clone_from(&rows[index].app);
+        assert!(shared.publish(&request, sample.clone()));
+        assert!(worker.try_recv().unwrap().art.is_none());
+        sample.snapshot.art = Some(Arc::new(image::RgbaImage::new(2, 2)));
+        assert!(shared.publish(&request, sample.clone()));
+        let mut delayed = fake_sample("Shared title");
+        delayed.snapshot.source.clone_from(&rows[1 - index].app);
+        delayed.snapshot.art = Some(Arc::new(image::RgbaImage::new(4, 4)));
+        assert!(!shared.publish(&old, delayed));
+        assert_eq!(worker.try_recv(), Some(sample.snapshot));
+    }
+    assert!(shared.publish_sessions(&request, Arc::default(), true));
+    assert_eq!(worker.menu_sessions(), (vec![], None));
+    assert_eq!(worker.try_recv(), Some(Snapshot::default()));
+}
+
+#[test]
+fn pinned_chrome_tab_closing_clears_its_pending_cover_before_the_other_tab_is_read() {
+    let shared = Arc::new(Shared::new(Source::Chrome));
+    let worker = MediaWorker {
+        shared: shared.clone(),
+    };
+    let initial = shared.next(Instant::now()).unwrap();
+    let mut a = menu_session(1);
+    let mut b = menu_session(2);
+    b.selected = false;
+    assert!(shared.publish_sessions(&initial, vec![a.clone(), b.clone()].into(), false));
+    worker.pin(Some(b.id));
+    let pinned = shared.next(Instant::now()).unwrap();
+    let tabs = |status| {
+        [
+            candidate(2, "chrome", status, false),
+            candidate(1, "chrome", Status::Playing, true),
+        ]
+    };
+    // Same app and title, reordered. Only the session ID distinguishes the tabs.
+    let selected = choose_session(&pinned, None, tabs(Status::Paused));
+    assert_eq!((selected.index, selected.pin), (Some(0), Some(2)));
+    a.selected = false;
+    b.selected = true;
+    assert!(shared.publish_sessions(&pinned, vec![b.clone(), a.clone()].into(), false));
+    assert!(worker.pin_ready());
+    let mut previous = fake_sample(&b.title);
+    previous.snapshot.art = Some(Arc::new(image::RgbaImage::new(2, 2)));
+    shared.publish(&pinned, previous);
+
+    shared.signal(SCAN);
+    let closing = shared.next(Instant::now()).unwrap();
+    let fallback = choose_session(&closing, None, tabs(Status::Closed));
+    assert_eq!((fallback.index, fallback.pin), (Some(1), None));
+    a.selected = true;
+    assert!(shared.publish_sessions(
+        &closing,
+        vec![a.clone()].into(),
+        fallback.pin != closing.pin
+    ));
+    assert_eq!(worker.menu_sessions(), (vec![a.clone()], None));
+    // The fallback's read can block or be superseded. Don't deliver B as A.
+    assert_eq!(worker.try_recv(), Some(Snapshot::default()));
+    assert!(shared.lock().last_live.is_none());
+    worker.pin(Some(b.id));
+    assert_eq!(worker.menu_sessions().1, None);
+    shared.publish(&closing, fake_sample(&a.title));
+    assert_eq!(worker.try_recv(), Some(fake_track(&a.title)));
+
+    shared.signal(SCAN);
+    let empty = shared.next(Instant::now()).unwrap();
+    assert!(shared.publish_sessions(&empty, Arc::default(), false));
+    assert_eq!(worker.try_recv(), Some(Snapshot::default()));
+    assert_eq!(worker.try_recv(), None);
+}
+
+#[test]
+fn automatic_tab_reordering_keeps_the_sample_until_the_selected_id_changes() {
+    let shared = Arc::new(Shared::new(Source::Auto));
+    let worker = MediaWorker {
+        shared: shared.clone(),
+    };
+    let request = shared.next(Instant::now()).unwrap();
+    let mut a = menu_session(1);
+    let mut b = menu_session(2);
+    b.selected = false;
+    assert!(shared.publish_sessions(&request, vec![a.clone(), b.clone()].into(), false));
+    shared.publish(&request, fake_sample(&a.title));
+    assert!(shared.publish_sessions(&request, vec![b.clone(), a.clone()].into(), false));
+    assert_eq!(worker.try_recv(), Some(fake_track(&a.title)));
+
+    a.selected = false;
+    b.selected = true;
+    assert!(shared.publish_sessions(&request, vec![b, a].into(), false));
+    assert_eq!(worker.try_recv(), Some(Snapshot::default()));
+    assert_eq!(worker.try_recv(), None);
 }
 
 #[test]
