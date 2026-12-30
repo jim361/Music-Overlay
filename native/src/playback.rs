@@ -100,15 +100,36 @@ impl Playback {
     pub fn toggle(&mut self, s: &Settings, now: Instant) {
         self.set_visible(!self.visible(s, now), now);
     }
+    pub fn can_peek(&self, s: &Settings) -> bool {
+        s.display == "on_change"
+            && !self.muted
+            && has_media(&self.track)
+            && (!s.hide_idle || self.track.playing)
+    }
+    /// Extend only this profile's deadline. Repeated presses must not restart
+    /// the fade, flip manual mute or mark a paused song as announced.
+    pub fn peek(&mut self, s: &Settings, now: Instant) -> bool {
+        if !self.can_peek(s) {
+            return false;
+        }
+        let animate = !self.visible(s, now);
+        self.reveal_now(now, animate);
+        true
+    }
+    fn reveal_now(&mut self, now: Instant, animate: bool) {
+        if self.in_profile {
+            self.profile_reveal = Some(now);
+        } else {
+            self.reveal = Some(now);
+        }
+        if animate {
+            self.changed = Some(now);
+        }
+    }
     pub fn set_visible(&mut self, show: bool, now: Instant) {
         self.muted = !show;
         if show {
-            if self.in_profile {
-                self.profile_reveal = Some(now);
-            } else {
-                self.reveal = Some(now);
-            }
-            self.changed = Some(now);
+            self.reveal_now(now, true);
         }
     }
     // Profile notifications must never extend the desktop's track deadline.
@@ -140,6 +161,68 @@ mod tests {
             ..Default::default()
         }
     }
+    #[test]
+    fn peek_restarts_only_the_timer_and_does_not_silence_future_tracks() {
+        let mut p = Playback::default();
+        let s = Settings::default().preset("Gaming");
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        p.sample(song("A"), start);
+        assert!(!p.visible(&s, at(5000)));
+        for ms in (5000..6000).step_by(100) {
+            assert!(p.peek(&s, at(ms)));
+            assert!(p.visible(&s, at(ms)) && !p.muted);
+        }
+        assert_eq!(p.changed, Some(at(5000)));
+        assert!(p.visible(&s, at(10899)));
+        assert!(!p.visible(&s, at(10900)));
+        p.sample(song("B"), at(11000));
+        assert!(p.visible(&s, at(11000)));
+        p.peek(&s, at(14000));
+        p.sample(song("C"), at(15000));
+        assert!(p.visible(&s, at(19999)));
+        assert!(!p.visible(&s, at(20000)));
+    }
+
+    #[test]
+    fn peek_respects_idle_manual_hide_and_always_visible() {
+        let mut p = Playback::default();
+        let mut s = Settings::default().preset("Gaming");
+        let now = Instant::now();
+        assert!(!p.peek(&s, now));
+        let mut paused = song("A");
+        paused.playing = false;
+        p.sample(paused, now);
+        assert!(!p.peek(&s, now));
+        s.hide_idle = false;
+        assert!(p.peek(&s, now));
+        p.sample(song("A"), now + Duration::from_secs(7));
+        assert!(p.visible(&s, now + Duration::from_secs(8)));
+        let deadline = p.reveal;
+        assert!(!p.peek(&Settings::default(), now + Duration::from_secs(8)));
+        p.set_visible(false, now);
+        assert!(!p.peek(&s, now + Duration::from_secs(9)));
+        assert!(p.muted);
+        assert_eq!(p.reveal, deadline);
+    }
+
+    #[test]
+    fn peek_uses_custom_duration_and_cannot_leak_out_of_a_game() {
+        let mut p = Playback::default();
+        let mut s = Settings::default().preset("Gaming");
+        s.seconds = 2;
+        let start = Instant::now();
+        let at = |sec| start + Duration::from_secs(sec);
+        p.sample(song("A"), start);
+        p.switch_profile(true, at(3));
+        assert!(p.peek(&s, at(6)));
+        assert!(p.visible(&s, at(7)));
+        assert!(!p.visible(&s, at(8)));
+        assert!(p.peek(&s, at(9)));
+        p.switch_profile(false, at(10));
+        assert!(!p.visible(&s, at(10)));
+    }
+
     #[test]
     fn entering_a_game_reveals_once_and_respects_manual_hide() {
         let mut p = Playback::default();

@@ -385,6 +385,16 @@ impl Desktop {
         self.playback.toggle(s, Instant::now());
         self.dirty = true;
     }
+    fn peek(&mut self) {
+        if self.profiles.hidden()
+            || (self.preview.is_some() && !self.preview_paused)
+            || self.worker.as_ref().is_some_and(|w| !w.pin_ready())
+        {
+            return;
+        }
+        let current = self.profiles.overlay().unwrap_or(&self.store.active);
+        self.dirty |= self.playback.peek(current, Instant::now());
+    }
     pub fn media_apps(&self) -> Vec<String> {
         self.worker
             .as_ref()
@@ -456,6 +466,8 @@ impl Desktop {
                 status: &status,
                 pinned: pin.is_some(),
                 configured: self.store.shortcuts,
+                can_peek: self.playback.can_peek(current)
+                    && pin.is_none_or(|id| sessions.iter().any(|s| s.id == id && s.selected)),
             },
         );
         match id {
@@ -469,6 +481,10 @@ impl Desktop {
                 return false;
             }
             shell::CMD_SETTINGS => return true,
+            shell::CMD_PEEK => {
+                self.peek();
+                return false;
+            }
             shell::CMD_EXIT => {
                 self.running = false;
                 return false;
@@ -537,7 +553,11 @@ impl Desktop {
             shell::TRAY if lp as u32 == WM_RBUTTONUP => return self.menu(),
             shell::OPEN_SETTINGS => return true,
             WM_RBUTTONUP => return self.menu(),
-            WM_HOTKEY if self.hotkeys.command(wp, lp) == Some(Command::Toggle) => self.toggle(),
+            WM_HOTKEY => match self.hotkeys.command(wp, lp) {
+                Some(Command::Toggle) => self.toggle(),
+                Some(Command::Peek) => self.peek(),
+                None => {}
+            },
             WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => self.dirty = true,
             WM_LBUTTONDOWN
                 if !self.store.active.locked
@@ -714,6 +734,32 @@ mod tests {
     }
 
     #[test]
+    fn peek_respects_editor_activation_and_manual_hide() {
+        let mut app = Desktop::start(true, true).unwrap().unwrap();
+        let mut wanted = app.store.clone();
+        wanted.active = wanted.active.preset("Gaming");
+        wanted.shortcuts.peek = wanted.shortcuts.toggle.take();
+        assert!(app.apply(wanted));
+        app.playback = Playback::default();
+        app.playback
+            .sample(demo(), Instant::now() - Duration::from_secs(8));
+        let cfg = app.store.active.clone();
+        let hotkey = |app: &mut Desktop| {
+            app.dispatch(WM_HOTKEY, game::HOTKEY_ID as usize, 0);
+        };
+        app.preview(Some(cfg.clone()));
+        hotkey(&mut app);
+        assert!(!app.playback.visible(&cfg, Instant::now()));
+        app.set_preview_active(false);
+        hotkey(&mut app);
+        assert!(app.playback.visible(&cfg, Instant::now()));
+        assert!(!app.playback.muted);
+        app.playback.set_visible(false, Instant::now());
+        hotkey(&mut app);
+        assert!(app.playback.muted);
+    }
+
+    #[test]
     fn inactive_editor_restores_input_and_hotkey_without_discarding_the_draft() {
         let mut app = Desktop::start(true, true).unwrap().unwrap();
         let original = app.store.clone();
@@ -784,6 +830,9 @@ mod tests {
         app.store.game_rules.insert(exe, String::new());
         app.tick().unwrap();
         assert!(app.profiles.hidden() && app.last_frame.is_none());
+        app.peek();
+        app.tick().unwrap();
+        assert!(app.last_frame.is_none() && !app.playback.muted);
         app.set_preview_active(true);
         app.tick().unwrap();
         assert!(app.last_frame.is_some() && !through());

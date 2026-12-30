@@ -36,11 +36,12 @@ cargo test --locked --all-targets -- --test-threads=1
 cargo test --locked --test media_burst -- --ignored --test-threads=1 --nocapture
 ```
 
-화면을 사용할 수 있는 Windows 세션에서만 다음 추가 검사를 실행한다. 실제 오버레이를 먼저 닫는다. 단축키를 잠깐 점유하며 마지막 두 수명 주기 검사는 각각 임시 설정으로 앱과 설정 창을 두 번 연다. 창 테스트는 시작 프로그램 등록을 바꾸지 않는다.
+화면을 사용할 수 있는 Windows 세션에서만 다음 추가 검사를 실행한다. 실제 오버레이를 먼저 닫는다. 단축키 검사 중 Ctrl+Alt+O와 Ctrl+Alt+Shift+F9~F11을 잠깐 점유한다. 수명 주기 검사 3건은 별도 앱과 임시 프로필로 설정 이관, 단축키 재시작과 현재 곡 다시 보기를 확인한다. 시작 프로그램 등록은 바꾸지 않는다.
 
 ```powershell
 cargo test --locked --test media --test render --test session_picker --test artwork -- --ignored --test-threads=1 --nocapture
 cargo test --locked --bin music-overlay live_game_rules -- --ignored --test-threads=1
+cargo test --locked --bin music-overlay live_collision -- --ignored --test-threads=1
 cargo test --locked --test window -- --ignored --test-threads=1
 cargo test --locked --test lifecycle -- --ignored --test-threads=1
 Set-Location ..

@@ -8,6 +8,8 @@
 
 **Alt+Tab 없이 게임 화면 위에서 확인하는 곡 제목과 앨범 아트**
 
+**v0.8.0 개발판** · [트레이 상태 안내](docs/STAGE-24.md) · [단축키 설정](docs/STAGE-25.md) · [현재 곡 다시 보기](docs/STAGE-26.md) · [진행표](docs/TASKS-v0.8.md)
+
 [Rust 소스](native) · [사용 가이드](README.ko.md) · [성능 측정](docs/VALIDATION.md) · [Windows 빌드](https://github.com/jim361/Music-Overlay/actions/workflows/windows-build.yml)
 
 > **[v0.7.1 정식 릴리스](https://github.com/jim361/Music-Overlay/releases/tag/v0.7.1)** · Windows x64　 [설치 파일 다운로드](https://github.com/jim361/Music-Overlay/releases/download/v0.7.1/MusicOverlaySetup-v0.7.1-win-x64.exe) · [포터블 ZIP](https://github.com/jim361/Music-Overlay/releases/download/v0.7.1/MusicSkinOverlay-v0.7.1-win-x64.zip)
@@ -73,10 +75,10 @@
 ## 로컬에서 실행하기
 
 - **환경** — Windows x64, Git, PowerShell, Rust stable MSVC, Visual Studio C++ 빌드 도구, Windows SDK
-- **예시 곡으로 실행** — v0.7.1 소스 빌드 후 설정 창 열기
+- **예시 곡으로 실행** — v0.8 개발 브랜치 빌드 후 설정 창 열기
 
 ```powershell
-git clone --branch v0.7.1 https://github.com/jim361/Music-Overlay.git
+git clone --branch develop/v0.8 https://github.com/jim361/Music-Overlay.git
 Set-Location Music-Overlay
 .\scripts\build_exe.ps1
 .\dist\native\MusicSkinOverlay.exe --dummy --open-settings

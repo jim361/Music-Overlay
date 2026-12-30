@@ -288,6 +288,7 @@ pub fn cursor() -> POINT {
 
 pub const CMD_SHOW: usize = 1;
 pub const CMD_HIDE: usize = 9;
+pub const CMD_PEEK: usize = 10;
 pub const CMD_SETTINGS: usize = 2;
 pub const CMD_EXIT: usize = 3;
 pub const CMD_REFRESH: usize = 4;
@@ -310,6 +311,7 @@ pub struct MenuState<'a> {
     pub status: &'a [String],
     pub pinned: bool,
     pub configured: Shortcuts,
+    pub can_peek: bool,
 }
 
 impl MenuState<'_> {
@@ -322,6 +324,7 @@ impl MenuState<'_> {
                 !self.editing && self.active.is_none()
             }
             CMD_SHOW | CMD_HIDE => self.active != Some("") && !self.previewing,
+            CMD_PEEK => self.can_peek && self.active != Some("") && !self.previewing,
             _ => true,
         }
     }
@@ -384,6 +387,17 @@ pub fn menu(
             menu,
             command,
             &command_label(s, label, game.configured.toggle, live.toggle),
+            false,
+        );
+        item(
+            menu,
+            CMD_PEEK,
+            &command_label(
+                s,
+                tr("현재 곡 다시 보기", "Show current track again"),
+                game.configured.peek,
+                live.peek,
+            ),
             false,
         );
         item(menu, CMD_SETTINGS, tr("설정…", "Settings…"), false);
@@ -512,6 +526,7 @@ mod tests {
             status: &[],
             pinned: false,
             configured: Shortcuts::default(),
+            can_peek: true,
         };
         for command in [
             CMD_GAME_AUTO,
@@ -534,7 +549,12 @@ mod tests {
             assert!(menu.allows(command));
         }
         assert!(!menu.allows(CMD_SHOW) && !menu.allows(CMD_HIDE));
+        assert!(!menu.allows(CMD_PEEK));
         menu.previewing = false;
+        assert!(menu.allows(CMD_PEEK));
+        menu.can_peek = false;
+        assert!(!menu.allows(CMD_PEEK));
+        menu.can_peek = true;
         assert!(menu.allows(CMD_SHOW) && menu.allows(CMD_HIDE));
         assert!(!menu.allows(CMD_SOURCE) && !menu.allows(CMD_GAME_AUTO));
         menu.editing = false;
@@ -544,6 +564,7 @@ mod tests {
         assert!(menu.allows(CMD_GAME_AUTO) && menu.allows(CMD_SOURCE));
         assert!(menu.allows(CMD_SHOW) && menu.allows(CMD_HIDE));
         menu.active = Some("");
+        assert!(!menu.allows(CMD_PEEK));
         assert!(!menu.allows(CMD_SHOW) && !menu.allows(CMD_HIDE));
     }
 }

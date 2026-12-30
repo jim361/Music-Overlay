@@ -750,7 +750,9 @@ fn stale_menu_keeps_pin_until_the_worker_releases_it() {
     worker.pin(Some(1));
     shared.lock().sessions_at = Some(Instant::now() - EXPIRE);
     assert_eq!(worker.menu_sessions(), (vec![], Some(1)));
+    assert!(!worker.pin_ready());
     worker.pin(None);
+    assert!(worker.pin_ready());
     assert_eq!(worker.menu_sessions(), (vec![], None));
 }
 

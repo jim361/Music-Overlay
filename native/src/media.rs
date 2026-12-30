@@ -389,6 +389,18 @@ impl MediaWorker {
         self.menu_sessions().0
     }
 
+    /// Never re-show the previous snapshot while a pinned session is unavailable.
+    #[allow(dead_code)] // Only the tray and global shortcut need this check.
+    pub fn pin_ready(&self) -> bool {
+        let Ok(state) = self.shared.state.try_lock() else {
+            return false;
+        };
+        state.request.pin.is_none_or(|pin| {
+            state.sessions_at.is_some_and(|t| t.elapsed() < EXPIRE)
+                && state.sessions.iter().any(|r| r.id == pin && r.selected)
+        })
+    }
+
     // A slow or unavailable pinned player may have no fresh list entry.
     // Keep the pin and menu rows from the same snapshot.
     pub fn menu_sessions(&self) -> (Vec<SessionInfo>, Option<u64>) {

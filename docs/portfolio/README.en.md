@@ -8,6 +8,8 @@
 
 **See what’s playing without switching away from your game**
 
+**v0.8.0 development build** · [Tray status, configurable shortcuts and showing the current track again](../../README.en.md) · [Development checklist (KO)](../TASKS-v0.8.md)
+
 [Rust source](../../native) · [User guide](../../README.en.md) · [Benchmarks](../../docs/VALIDATION.md) · [Build log](https://github.com/jim361/Music-Overlay/actions/workflows/windows-build.yml)
 
 > **[v0.7.1 release](https://github.com/jim361/Music-Overlay/releases/tag/v0.7.1)** · Windows x64　 [Download installer](https://github.com/jim361/Music-Overlay/releases/download/v0.7.1/MusicOverlaySetup-v0.7.1-win-x64.exe) · [Portable ZIP](https://github.com/jim361/Music-Overlay/releases/download/v0.7.1/MusicSkinOverlay-v0.7.1-win-x64.zip)
@@ -73,10 +75,10 @@
 ## Run locally
 
 - **Prerequisites** — Windows x64, Git, PowerShell, Rust stable MSVC, Visual Studio C++ Build Tools and the Windows SDK
-- **Demo mode** — Build v0.7.1 and open settings with sample metadata
+- **Demo mode** — Build the v0.8 development branch and open settings with sample metadata
 
 ```powershell
-git clone --branch v0.7.1 https://github.com/jim361/Music-Overlay.git
+git clone --branch develop/v0.8 https://github.com/jim361/Music-Overlay.git
 Set-Location Music-Overlay
 .\scripts\build_exe.ps1
 .\dist\native\MusicSkinOverlay.exe --dummy --open-settings

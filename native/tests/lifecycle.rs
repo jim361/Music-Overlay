@@ -139,6 +139,80 @@ fn packaged_v030_migration_keeps_original_and_prefers_native_after_save() {
 }
 
 #[test]
+#[ignore = "Exercises the two registered hotkey commands in a temporary profile on an interactive desktop"]
+fn packaged_peek_extends_the_card_and_respects_manual_hide() {
+    use music_overlay::shortcut::Shortcut;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        MOD_ALT, MOD_CONTROL, MOD_SHIFT, VK_F10, VK_F11,
+    };
+    let root = std::env::temp_dir().join(format!(
+        "music-overlay-peek-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let path = root.join("Music Skin Overlay").join("native.json");
+    let key = |vk| Shortcut {
+        modifiers: MOD_CONTROL | MOD_ALT | MOD_SHIFT,
+        key: vk as u8,
+    };
+    let mut store = Store::default();
+    store.active = store.active.preset("Gaming");
+    store.active.seconds = 1;
+    store.shortcuts.toggle = Some(key(VK_F10));
+    store.shortcuts.peek = Some(key(VK_F11));
+    store.save(&path).unwrap();
+    let original = fs::read(&path).unwrap();
+    let exe = std::env::var_os("MUSIC_OVERLAY_EXE")
+        .unwrap_or_else(|| env!("CARGO_BIN_EXE_music-overlay").into());
+    let mut child = Command::new(exe)
+        .env("LOCALAPPDATA", &root)
+        .args(["--dummy", "--exit-after", "18"])
+        .spawn()
+        .unwrap();
+    wait_for(|| !window(&child, w!("MusicOverlayNativeCard")).is_null());
+    let card = window(&child, w!("MusicOverlayNativeCard"));
+    let visible = || unsafe { IsWindowVisible(card) != 0 };
+    let send = |slot, vk| {
+        let data = (isize::from(vk as i16) << 16) | key(vk).modifiers as isize;
+        assert_ne!(unsafe { PostMessageW(card, WM_HOTKEY, slot, data) }, 0);
+    };
+    let peek = || send(0x4d50, VK_F11);
+    let toggle = || send(0x4d4f, VK_F10);
+    wait_for(visible);
+    wait_for(|| !visible());
+    peek();
+    wait_for(visible);
+    let flags = WS_EX_NOACTIVATE | WS_EX_TRANSPARENT;
+    assert_eq!(
+        unsafe { GetWindowLongPtrW(card, GWL_EXSTYLE) as u32 } & flags,
+        flags
+    );
+    for _ in 0..10 {
+        sleep(Duration::from_millis(140));
+        assert!(visible());
+        peek();
+    }
+    wait_for(|| !visible());
+    peek();
+    wait_for(visible);
+    toggle();
+    wait_for(|| !visible());
+    peek();
+    sleep(Duration::from_millis(200));
+    assert!(!visible());
+    toggle();
+    wait_for(visible);
+    close(&mut child, card);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    fs::remove_file(&path).unwrap();
+    fs::remove_dir(path.parent().unwrap()).unwrap();
+    fs::remove_dir(root).unwrap();
+}
+
+#[test]
 #[ignore = "Opens the demo overlay, settings, tray and global shortcut on an interactive Windows desktop"]
 fn packaged_preview_cancel_apply_and_restart() {
     let root = std::env::temp_dir().join(format!(

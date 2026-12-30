@@ -95,12 +95,12 @@ pub fn status(
         match visibility {
             Visibility::Shown => tr("카드 표시 중", "Card visible"),
             Visibility::Paused => tr(
-                "일시정지로 숨김 · 재생하면 다시 표시",
+                "일시정지로 숨김 · 재생을 재개하세요",
                 "Hidden while paused · resume playback",
             ),
             Visibility::Expired => tr(
-                "알림 종료 · 표시를 선택하세요",
-                "Notification ended · choose Show",
+                "알림 종료 · 현재 곡 다시 보기 선택",
+                "Notification ended · choose Show current track again",
             ),
             Visibility::Waiting => tr(
                 "알림 대기 · 재생을 시작하세요",

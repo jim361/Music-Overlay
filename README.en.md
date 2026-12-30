@@ -36,6 +36,8 @@ You can keep the selected session while paused. Use **Pin session** in the tray 
 
 ## Controls
 
+- Missed a track change? Right-click the tray and select **Show current track again**. This restarts the display timer (five seconds in Gaming) without silencing future notifications. Its shortcut starts unassigned. Choose one under **Settings → Shortcuts**.
+- This command requires timed notifications and available track details. It respects manual and game hiding, hidden idle playback, unavailable pinned sessions and active settings previews.
 - **Ctrl+Alt+O** by default or a tray click toggles the overlay. Explicitly hiding the card suppresses future notifications until you show it again.
 - In **Settings → Shortcuts**, select at least two of Ctrl, Alt and Shift plus a letter, digit or F1–F11. Use **Clear** or **Default** per action, then **OK** to apply. A conflict keeps your previous keys active. Choose another combination or use the tray.
 - Turn off both click-through and position lock in the tray menu and close Settings before dragging. Reset Position restores a visible corner.
