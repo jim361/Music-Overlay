@@ -8,9 +8,9 @@
 
 **Alt+Tab 없이 게임 화면 위에서 확인하는 곡 제목과 앨범 아트**
 
-[Rust 소스](https://github.com/jim361/Music-Overlay/tree/develop/v0.7/native) · [사용 가이드](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/README.ko.md) · [성능 측정](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/VALIDATION.md) · [Windows 빌드](https://github.com/jim361/Music-Overlay/actions/runs/52282249680)
+[Rust 소스](native) · [사용 가이드](README.ko.md) · [성능 측정](docs/VALIDATION.md) · [Windows 빌드](https://github.com/jim361/Music-Overlay/actions/workflows/windows-build.yml)
 
-> **개발 버전** [v0.7.1](https://github.com/jim361/Music-Overlay/tree/develop/v0.7) · Rust + Win32　 **공개 배포본** [v0.3.0](https://github.com/jim361/Music-Overlay/releases/tag/v0.3.0) · Python + PySide6
+> **[v0.7.1 정식 릴리스](https://github.com/jim361/Music-Overlay/releases/tag/v0.7.1)** · Windows x64　 [설치 파일 다운로드](https://github.com/jim361/Music-Overlay/releases/download/v0.7.1/MusicOverlaySetup-v0.7.1-win-x64.exe) · [포터블 ZIP](https://github.com/jim361/Music-Overlay/releases/download/v0.7.1/MusicSkinOverlay-v0.7.1-win-x64.zip)
 
 ## 게임 중에는 5초만, 데스크톱에서는 계속
 
@@ -39,9 +39,9 @@
 
 ![Windows 미디어 세션과 활성 창 정보를 결합해 카드를 그리고 Win32 투명 창으로 표시하는 과정](docs/portfolio/architecture.ko.svg)
 
-- **곡 정보 수집** — [미디어 전용 스레드](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/native/src/media.rs)에서 Windows 미디어 세션(GSMTC)의 곡 정보와 대표 이미지 조회. UI에는 최신 결과 한 건만 전달
-- **표시 상태 결정** — [활성 게임 규칙](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/native/src/profiles.rs)과 [재생 상태](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/native/src/playback.rs)를 조합해 카드의 모양과 표시 시간 결정
-- **화면 출력** — [카드 렌더러](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/native/src/render.rs)에서 만든 프레임을 [Win32 투명 창](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/native/src/shell.rs)에 출력. 창 모드와 테두리 없는 전체 화면 지원, 게임 프로세스에 코드 주입 없음
+- **곡 정보 수집** — [미디어 전용 스레드](native/src/media.rs)에서 Windows 미디어 세션(GSMTC)의 곡 정보와 대표 이미지 조회. UI에는 최신 결과 한 건만 전달
+- **표시 상태 결정** — [활성 게임 규칙](native/src/profiles.rs)과 [재생 상태](native/src/playback.rs)를 조합해 카드의 모양과 표시 시간 결정
+- **화면 출력** — [카드 렌더러](native/src/render.rs)에서 만든 프레임을 [Win32 투명 창](native/src/shell.rs)에 출력. 창 모드와 테두리 없는 전체 화면 지원, 게임 프로세스에 코드 주입 없음
 
 ## Rust 전환 전후의 메모리 사용량
 
@@ -52,9 +52,9 @@
 ![v0.3.0에서 v0.5.0으로 전환 시 전용 작업 집합 중앙값 37.04에서 2.80 MiB로 92.4% 감소, 전체 작업 집합 79.23에서 22.11 MiB로 72.1% 감소](docs/portfolio/memory.ko.svg)
 
 - **전용 작업 집합** — 앱만 사용하는 물리 메모리. 공유 페이지까지 포함한 값은 전체 작업 집합
-- **[비교 조건](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/VALIDATION.md)** — 같은 PC에서 창을 숨기고 실제 미디어에 연결. 빌드별 21초씩 1회 실행, 4~20초에 수집한 17개 표본의 중앙값
+- **[비교 조건](docs/VALIDATION.md)** — 같은 PC에서 창을 숨기고 실제 미디어에 연결. 빌드별 21초씩 1회 실행, 4~20초에 수집한 17개 표본의 중앙값
 - **해석 범위** — Qt 오프스크린과 Rust `--probe`의 실행 조건 차이, 곡과 세션 수 미고정. 게임 중 메모리는 별도 검증 대상
-- **[v0.7.1 별도 측정](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/STAGE-13.md)** — 포터블 빌드 8분 숨김 실행, 전용 작업 집합 중앙값 **2.55 MiB** (477개 표본)
+- **[v0.7.1 별도 측정](docs/STAGE-13.md)** — 포터블 빌드 8분 숨김 실행, 전용 작업 집합 중앙값 **2.55 MiB** (477개 표본)
 
 ## 문제 해결과 검증
 
@@ -62,21 +62,21 @@
 
 - **재현** — 250ms 걸리는 곡 조회 도중 100ms마다 세션 목록 변경 알림 발생. 조회가 매번 취소돼 약 7초 뒤 곡 정보 만료
 - **수정** — 목록을 다시 확인하는 신호와 현재 곡이 바뀌는 신호를 구분해 진행 중인 조회 유지
-- **[10초 모의 부하 검사](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/native/tests/media_burst.rs)** — 수정 전 완료 0건 → [수정 후 첫 실행](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/STAGE-10.md)에서 **34건 모두 완료**, 곡 정보 유지
+- **[10초 모의 부하 검사](native/tests/media_burst.rs)** — 수정 전 완료 0건 → [수정 후 첫 실행](docs/STAGE-10.md)에서 **34건 모두 완료**, 곡 정보 유지
 
 ### 덮어쓰기 설치 후 남던 구버전 파일
 
 - **재현** — v0.3.0에서 업그레이드한 뒤 Python 지원 파일 **221개, 156.4 MiB** 잔존
-- **[설치 프로그램 수정](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/packaging/installer.iss)** — 상대 경로, 파일 크기, SHA-256이 기존 배포본과 일치하는 지원 파일만 삭제
-- **[Windows 설치 검사](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/STAGE-14.md)** — 기본 설치의 잔여 파일 **0개**. 수정한 테마와 잠긴 아이콘이 있는 경우 219개만 삭제. 기존 설정과 사용자 파일 보존 확인
+- **[설치 프로그램 수정](packaging/installer.iss)** — 등록된 v0.3.0을 같은 경로에서 직접 업데이트할 때만 상대 경로, 파일 크기, SHA-256이 일치하는 지원 파일 정리
+- **[Windows 설치 검사](docs/STAGE-21.md)** — 기본 설치의 잔여 파일 **0개**. 수정한 테마, 잠긴 아이콘, 외부 폴더로 연결된 파일이 있으면 218개만 정리. 기존 설정과 사용자 파일 보존 확인
 
 ## 로컬에서 실행하기
 
 - **환경** — Windows x64, Git, PowerShell, Rust stable MSVC, Visual Studio C++ 빌드 도구, Windows SDK
-- **예시 곡으로 실행** — 개발 브랜치 빌드 후 설정 창 열기
+- **예시 곡으로 실행** — v0.7.1 소스 빌드 후 설정 창 열기
 
 ```powershell
-git clone --branch develop/v0.7 https://github.com/jim361/Music-Overlay.git
+git clone --branch v0.7.1 https://github.com/jim361/Music-Overlay.git
 Set-Location Music-Overlay
 .\scripts\build_exe.ps1
 .\dist\native\MusicSkinOverlay.exe --dummy --open-settings
@@ -85,4 +85,4 @@ Set-Location Music-Overlay
 - **실제 곡 표시** — 트레이 메뉴에서 종료 후 `MusicSkinOverlay.exe`를 옵션 없이 재실행
 - **표시 전환** — `Ctrl+Alt+O` 또는 트레이 아이콘 클릭
 
-[빌드와 테스트](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/RELEASE.md) · [개발 기록](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/ROADMAP.md) · [실사용 확인표](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/docs/STAGE-13-MANUAL.ko.md) · [MIT License](https://github.com/jim361/Music-Overlay/blob/develop/v0.7/LICENSE)
+[빌드와 테스트](docs/RELEASE.md) · [개발 기록](docs/ROADMAP.md) · [실사용 확인표](docs/STAGE-13-MANUAL.ko.md) · [MIT License](LICENSE)

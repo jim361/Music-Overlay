@@ -1,6 +1,6 @@
 # Music Overlay 개발 현황
 
-2026-12-28 현재 `develop/v0.7` 브랜치에서 Windows x64용 v0.7.1을 로컬로 빌드하고 검증했다. 실행 위치는 `dist\native\MusicSkinOverlay.exe`다. v0.7.1은 공개 릴리스 전 단계다. [사용법](../README.ko.md)과 [검증 기록](VALIDATION.md)을 함께 본다.
+Windows x64용 [v0.7.1 정식 릴리스](https://github.com/jim361/Music-Overlay/releases/tag/v0.7.1) · [사용법](../README.ko.md) · [검증 기록](VALIDATION.md)
 
 ## 제품 기준
 
@@ -27,7 +27,10 @@
 | 15 · Windows 빌드 | Node.js 24 지원 액션 고정 및 다운로드한 파일 대조 | [워크플로](../.github/workflows/windows-build.yml) | [빌드 검증](RELEASE.md) |
 | 16 · 포터블 문서 | 한영 가이드의 빌드 문서 링크 복구 및 ZIP 내부 링크 검사 | [검사 코드](../scripts/test_release.ps1) | [파트 16](STAGE-16.md) |
 | 17 · 실사용 분석 준비 | 관찰 CSV의 구간별 중앙값, 최댓값과 측정 공백 확인. 실사용 판정 대기 | [분석 코드](../scripts/summarize_overlay.py) | [파트 17](STAGE-17.md) |
-| 18~19 · 배포 준비 | 실사용 판정 후 최종 후보 검증 예정. 한영 릴리스 노트 초안 작성 | [배포 검사](RELEASE.md) | [노트 초안](RELEASE-NOTES-v0.7.1.md) |
+| 18~19 · 배포 준비 | 한영 릴리스 노트와 업데이트 안내 | [배포 검사](RELEASE.md) | [릴리스 노트](RELEASE-NOTES-v0.7.1.md) |
+| 20 · 설정 창 | 메뉴 7개, 키보드 탐색, 축소형과 고대비 지원 | [설정 창](../native/src/panel.rs) | [파트 20](STAGE-20.md) |
+| 21 · 설치 파일 보존 | v0.3.0 직접 업그레이드 확인, 기존 Python 파일과 수정한 LICENSE 보존 | [설치 검사](../scripts/test_installer_ci.ps1) | [파트 21](STAGE-21.md) |
+| 22 · 재생과 설정 복구 | 재생 재개 시 곡 정보 조회, 표지 재시도 간격 조절, 설정 저장 실패 후 재시도와 게임 복귀 | [앱](../native/src/desktop.rs) · [미디어](../native/src/media.rs) | [파트 22](STAGE-22.md) |
 | PM · 통합 | 설정 이관, 가시성, 트레이, 창·메시지 처리, 테스트와 패키징 | [main.rs](../native/src/main.rs) · [desktop.rs](../native/src/desktop.rs) | [검증 기록](VALIDATION.md) · [빌드](RELEASE.md) |
 
 ## 단계별 결정

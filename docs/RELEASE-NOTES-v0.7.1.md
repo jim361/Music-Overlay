@@ -1,6 +1,6 @@
 # Music Overlay v0.7.1 · Windows x64
 
-> 공개 전 초안 · Pre-release draft · [English](#english)
+[English](#english) · [설치 파일 / Installer](https://github.com/jim361/Music-Overlay/releases/download/v0.7.1/MusicOverlaySetup-v0.7.1-win-x64.exe) · [포터블 / Portable ZIP](https://github.com/jim361/Music-Overlay/releases/download/v0.7.1/MusicSkinOverlay-v0.7.1-win-x64.zip)
 
 ## 한국어
 
@@ -36,7 +36,7 @@
 
 ### 지원 범위
 
-창 모드와 테두리 없는 전체 화면 권장. 독점 전체 화면에서는 표시되지 않을 수 있음. Windows가 여러 탭을 한 미디어 세션으로 제공하면 개별 탭 선택 불가. Radeon 실기기와 YouTube Music 웹·PWA는 추가 검증 대상.
+창 모드와 테두리 없는 전체 화면 권장. 독점 전체 화면에서는 표시되지 않을 수 있음. Windows가 여러 탭을 한 미디어 세션으로 제공하면 개별 탭 선택 불가. Radeon 실기기, YouTube Music 웹·PWA, 게임 중 장시간 사용은 추가 검증 대상.
 
 ## English
 
@@ -72,4 +72,4 @@ Installed and portable copies share settings in `%LOCALAPPDATA%\Music Skin Overl
 
 ### Compatibility
 
-Use windowed or borderless mode. Exclusive fullscreen may hide the overlay. Tabs grouped into a single Windows media session cannot be pinned separately. Testing on Radeon hardware and with YouTube Music web and PWA is still pending.
+Use windowed or borderless mode. Exclusive fullscreen may hide the overlay. Tabs grouped into a single Windows media session cannot be pinned separately. Further testing is pending on Radeon hardware, with YouTube Music web and PWA, and during extended gaming sessions.
