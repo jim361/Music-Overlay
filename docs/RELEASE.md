@@ -21,8 +21,8 @@
 `native-env.ps1`은 프로젝트 전용 `.tools\cargo`가 있으면 현재 PowerShell에서만 사용한다. 없으면 기존 PATH를 유지한다. 최초 빌드에서 Cargo가 종속성을 받는다. 이후 `build_exe.ps1 -Offline`으로 캐시를 사용할 수 있다. `ISCC.exe`는 프로젝트의 `.tools\inno`, PATH, Program Files의 Inno Setup 6 순서로 찾는다. CI는 [Inno Setup 6.7.4](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_4)의 해시를 확인한 다음 [포터블 옵션](https://jrsoftware.org/inno-setup/documentation/topic_technotes.htm)으로 준비한다.
 
 - `dist\native\MusicSkinOverlay.exe`는 단독 실행 파일이다.
-- `artifacts\MusicSkinOverlay-v0.7.1-win-x64.zip`은 실행 파일, 라이선스, 한영 사용 설명서를 포함한다.
-- `artifacts\MusicOverlaySetup-v0.7.1-win-x64.exe`는 기존 AppId를 유지한 설치 마법사다. 사용자 설정은 설치 디렉터리 밖에 저장된다. [파트 14](STAGE-14.md)는 구버전 정리 기준을, [파트 20](STAGE-20.md)은 새 설정 창이 포함된 로컬 빌드의 해시를 기록한다.
+- `artifacts\MusicSkinOverlay-v0.8.0-win-x64.zip`은 실행 파일, 라이선스, 한영 사용 설명서를 포함한다.
+- `artifacts\MusicOverlaySetup-v0.8.0-win-x64.exe`는 기존 AppId를 유지한 설치 마법사다. 사용자 설정은 설치 디렉터리 밖에 저장된다. [파트 14](STAGE-14.md)는 구버전 정리 기준을, [파트 20](STAGE-20.md)은 새 설정 창이 포함된 로컬 빌드의 해시를 기록한다.
 
 ## 테스트
 
@@ -71,17 +71,17 @@ python -B scripts\measure_memory.py dist\native\MusicSkinOverlay.exe --dummy
 
 메모리 측정은 Windows 미디어 서비스 연결이 가능한 사용자 세션에서 실행한다. 샌드박스에서 연결이 차단되면 실제 환경과 직접 비교할 수 없다. [측정 결과](VALIDATION.md)
 
-실제 사용 중인 v0.7.1 한 개를 관찰할 때는 저장소 루트에서 `.\scripts\observe_overlay.ps1`을 실행한다. 기본 4시간, 30초 간격이다. 짧은 확인은 `-Seconds 10 -Interval 2`로 지정한다. [실사용 확인표](STAGE-13-MANUAL.ko.md)에 기록 방법을 정리했다.
+실제 사용 중인 오버레이 한 개를 관찰할 때는 저장소 루트에서 `.\scripts\observe_overlay.ps1`을 실행한다. 기본 4시간, 30초 간격이다. 기본 대상 버전은 `native/Cargo.toml`에서 읽는다. 정식판 비교에는 `-ExpectedVersion 0.7.1`을 지정한다. CSV 파일명에 실제 제품 버전을 포함한다. 짧은 확인은 `-Seconds 10 -Interval 2`로 지정한다. [실사용 확인표](STAGE-13-MANUAL.ko.md)에 기록 방법을 정리했다.
 
 ## 배포
 
 [Windows Build](../.github/workflows/windows-build.yml)는 Node.js 24를 사용하는 [checkout v7.0.1](https://github.com/actions/checkout/releases/tag/v7.0.1), [upload-artifact v7.0.2](https://github.com/actions/upload-artifact/releases/tag/v7.0.2), [download-artifact v8.0.2](https://github.com/actions/download-artifact/releases/tag/v8.0.2)의 커밋을 고정한다. 버전을 올릴 때는 `action.yml`의 `runs.using`을 확인하고 다운로드 단계 두 곳을 함께 갱신한다.
 
-`develop/v0.7`에 푸시하면 빌드가 끝난 뒤 업로드한 ZIP과 설치 프로그램을 임시 폴더로 다시 받는다. 다운로드 액션은 아카이브의 해시를 검증하고, .NET이 바깥쪽 압축만 푼다. 이렇게 하면 액션 내장 압축 해제 단계의 Node.js `Buffer()` 경고를 피하면서 원본 포터블 ZIP을 유지할 수 있다. 태그 배포도 같은 다운로드 설정과 압축 해제 코드를 사용한다.
+`develop/v0.8`에 푸시하면 빌드가 끝난 뒤 업로드한 ZIP과 설치 프로그램을 임시 폴더로 다시 받는다. 다운로드 액션은 아카이브의 해시를 검증하고, .NET이 바깥쪽 압축만 푼다. 이렇게 하면 액션 내장 압축 해제 단계의 Node.js `Buffer()` 경고를 피하면서 원본 포터블 ZIP을 유지할 수 있다. 태그 배포도 같은 다운로드 설정과 압축 해제 코드를 사용한다.
 
 개발 브랜치에서는 파일 개수, 이름과 SHA-256이 원본과 일치해야 한다. 실행 로그에서 두 파일의 `Verified download`와 Node.js 경고 유무를 확인한다. 이 검사는 릴리스를 생성하지 않는다.
 
-`develop/v0.7` 푸시의 GitHub 호스팅 Windows 작업에서만 [설치 검사](../scripts/test_installer_ci.ps1)를 실행한다. 기존 공개 v0.3.0 설치본의 해시를 먼저 검증한다. 설치와 제거 후 설정과 사용자 파일의 해시가 다르거나, 원본 상태인 v0.3.0 위에 덮어쓴 뒤 지원 파일이 남으면 CI가 실패한다. [파트 21](STAGE-21.md)에서는 네이티브 재설치 전부터 있던 Python 파일과 LICENSE, 편집·잠금 파일 및 연결 지점 보호도 검사한다.
+`develop/v0.8` 푸시의 GitHub 호스팅 Windows 작업에서만 [설치 검사](../scripts/test_installer_ci.ps1)를 실행한다. 기존 공개 v0.3.0 설치본의 해시를 먼저 검증한다. 설치와 제거 후 설정과 사용자 파일의 해시가 다르거나, 원본 상태인 v0.3.0 위에 덮어쓴 뒤 지원 파일이 남으면 CI가 실패한다. [파트 21](STAGE-21.md)에서는 네이티브 재설치 전부터 있던 Python 파일과 LICENSE, 편집·잠금 파일 및 연결 지점 보호도 검사한다.
 
 버전은 `native/Cargo.toml`에서 관리하고 `Cargo.lock`을 함께 갱신한다. 빌드 시 실행 파일에 버전이 포함된다. ZIP과 설치 파일은 기본적으로 이 버전으로 이름을 짓는다. 이전 버전 산출물이 섞이지 않도록 패키징 전에 새로 빌드한다.
 

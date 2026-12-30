@@ -1,7 +1,8 @@
 # Only run on a disposable GitHub-hosted Windows runner, never on a developer PC.
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:QA_RUNNER -ne 'github-hosted' -or
-    $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_REF -ne 'refs/heads/develop/v0.7' -or
+    $env:RUNNER_OS -ne 'Windows' -or $env:GITHUB_EVENT_NAME -ne 'push' -or
+    $env:GITHUB_REF -ne 'refs/heads/develop/v0.8' -or $env:GITHUB_SHA -notmatch '^[0-9a-f]{40}$' -or
     $env:VERSION -ne "dev-$env:GITHUB_SHA") {
     throw 'Requires the development branch hosted Windows job.'
 }
@@ -125,7 +126,7 @@ Test-InstalledOverlay
 if ($oldFiles | Where-Object { Test-Path -LiteralPath $_.FullName }) { throw 'Legacy files in fresh install' }
 if ((Get-FileHash -LiteralPath $legacy).Hash -ne $before) { throw 'Reinstall changed settings' }
 Test-OverlayRemoval
-Write-Host 'Remove v0.3.0 first and install v0.7.1: original settings retained, zero legacy files'
+Write-Host 'Remove v0.3.0 first and install current build: original settings retained, zero legacy files'
 
 # Modify a shipped theme without changing its length. Include new files whose
 # names or contents resemble shipped ones, and an exclusively opened original.

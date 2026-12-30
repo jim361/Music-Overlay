@@ -2,6 +2,8 @@
 
 Windows x64용 [v0.7.1 정식 릴리스](https://github.com/jim361/Music-Overlay/releases/tag/v0.7.1) · [사용법](../README.ko.md) · [검증 기록](VALIDATION.md)
 
+[다음 버전 v0.8.0 계획](PLAN-v0.8.0.md) · [파트별 개발 진행표](TASKS-v0.8.md) · 개발 브랜치 `develop/v0.8`
+
 ## 제품 기준
 
 게임 중 창을 전환하지 않고 현재 곡을 확인한다. 첫 화면부터 읽을 수 있어야 한다. 음악이 사라지거나 사용자가 숨기면 이전 곡이 남지 않아야 한다. 오버레이가 게임 입력을 가로채지 않도록 Gaming 프리셋을 제공한다.

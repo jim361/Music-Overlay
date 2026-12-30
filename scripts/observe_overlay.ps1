@@ -1,18 +1,25 @@
 # Read only the running overlay. No playback data, window titles or paths in the CSV.
 param(
     [ValidateRange(5, 86400)][int]$Seconds = 14400,
-    [ValidateRange(1, 300)][int]$Interval = 30
+    [ValidateRange(1, 300)][int]$Interval = 30,
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$ExpectedVersion
 )
 $ErrorActionPreference = 'Stop'
 $apps = @(Get-Process -Name 'MusicSkinOverlay' -ErrorAction SilentlyContinue)
 if ($apps.Count -ne 1) { throw 'Start exactly one MusicSkinOverlay.exe before measuring.' }
 $app = $apps[0]
-if ($app.MainModule.FileVersionInfo.ProductVersion -ne '0.7.1') {
-    throw 'Expected MusicSkinOverlay.exe v0.7.1.'
+if (!$ExpectedVersion) {
+    $manifest = Join-Path $PSScriptRoot '..\native\Cargo.toml'
+    $ExpectedVersion = (Select-String -LiteralPath $manifest -Pattern '^version\s*=\s*"([^"]+)"' |
+        Select-Object -First 1).Matches[0].Groups[1].Value
+}
+$actual = $app.MainModule.FileVersionInfo.ProductVersion
+if (!$ExpectedVersion -or $actual -ne $ExpectedVersion) {
+    throw "Expected MusicSkinOverlay.exe v$ExpectedVersion, got v$actual."
 }
 $dir = Join-Path $PSScriptRoot '..\probe-output'
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
-$file = Join-Path $dir ("overlay-{0:yyyyMMdd-HHmmss-fff}.csv" -f (Get-Date))
+$file = Join-Path $dir ("overlay-v$actual-{0:yyyyMMdd-HHmmss-fff}.csv" -f (Get-Date))
 $csvOptions = @{}
 if ($PSVersionTable.PSVersion.Major -lt 6) { $csvOptions.NoTypeInformation = $true }
 Write-Host "Observing an existing process. Ctrl+C stops logging only. File: $file"
