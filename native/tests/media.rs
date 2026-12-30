@@ -740,6 +740,21 @@ fn menu_session(id: u64) -> SessionInfo {
 }
 
 #[test]
+fn stale_menu_keeps_pin_until_the_worker_releases_it() {
+    let shared = Arc::new(Shared::new(Source::Auto));
+    let worker = MediaWorker {
+        shared: shared.clone(),
+    };
+    let request = shared.next(Instant::now()).unwrap();
+    assert!(shared.publish_sessions(&request, vec![menu_session(1)].into(), false));
+    worker.pin(Some(1));
+    shared.lock().sessions_at = Some(Instant::now() - EXPIRE);
+    assert_eq!(worker.menu_sessions(), (vec![], Some(1)));
+    worker.pin(None);
+    assert_eq!(worker.menu_sessions(), (vec![], None));
+}
+
+#[test]
 fn configure_keeps_a_pin_until_source_changes_and_set_source_always_unpins() {
     let shared = Arc::new(Shared::new(Source::Auto));
     let worker = MediaWorker {

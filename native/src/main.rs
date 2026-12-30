@@ -8,6 +8,7 @@ mod playback;
 mod profiles;
 mod render;
 mod shell;
+mod tray;
 
 use desktop::Desktop;
 use panel::Action;

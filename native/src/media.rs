@@ -386,14 +386,20 @@ impl MediaWorker {
     /// A cached list. Each ID is valid only for the lifetime of its listed session.
     #[allow(dead_code)] // Standalone artwork probes do not present a session menu.
     pub fn sessions(&self) -> Vec<SessionInfo> {
+        self.menu_sessions().0
+    }
+
+    // A slow or unavailable pinned player may have no fresh list entry.
+    // Keep the pin and menu rows from the same snapshot.
+    pub fn menu_sessions(&self) -> (Vec<SessionInfo>, Option<u64>) {
         let Ok(state) = self.shared.state.try_lock() else {
-            return Vec::new();
+            return (Vec::new(), None);
         };
         if state
             .sessions_at
             .is_none_or(|time| time.elapsed() >= EXPIRE)
         {
-            return Vec::new();
+            return (Vec::new(), state.request.pin);
         }
         let cached = state.sessions.clone();
         let pin = state.request.pin;
@@ -402,7 +408,7 @@ impl MediaWorker {
         for session in &mut sessions {
             session.pinned = pin == Some(session.id);
         }
-        sessions
+        (sessions, pin)
     }
 
     #[allow(dead_code)] // Standalone artwork probes use fixed sources.

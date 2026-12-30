@@ -1,4 +1,6 @@
-# Music Overlay v0.7.1
+# Music Overlay v0.8.0 development build
+
+These instructions cover the development branch. The public release is [v0.7.1](https://github.com/jim361/Music-Overlay/releases/tag/v0.7.1).
 
 Music Overlay is a Windows x64 now-playing card for desktop work and borderless games. It reads Windows media sessions. Open your usual player to control playback. The native build needs no Python runtime, separate sign-in or browser extension.
 
@@ -6,7 +8,9 @@ Music Overlay is a Windows x64 now-playing card for desktop work and borderless 
 
 ## First run
 
-Run `MusicOverlaySetup-v0.7.1-win-x64.exe` or extract the portable ZIP and start `MusicSkinOverlay.exe`. You can move the native EXE on its own. Version 0.7.1 includes the VC runtime. The executables are unsigned and Windows may display a warning. Check the version on [GitHub Releases](https://github.com/jim361/Music-Overlay/releases) before downloading. The older v0.3.0 portable build still requires its `_internal` directory.
+Run the downloaded installer or extract the portable ZIP and start `MusicSkinOverlay.exe`. You can move the native EXE on its own. The VC runtime is included. The executables are unsigned and Windows may display a warning. The older v0.3.0 portable build still requires its `_internal` directory.
+
+Right-click the tray icon to see the current game rule, source and display status. Select **Show** after hiding the card manually. For a hidden game rule, turn off **Auto-switch for games**. If the card is waiting for a pinned session, choose **Pin session → Follow source**. Reopen the menu to update its status.
 
 Start Spotify or play media in a browser. Right-click the card or tray icon to open Settings. Starting the app a second time opens Settings as well.
 

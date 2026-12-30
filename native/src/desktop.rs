@@ -363,10 +363,10 @@ impl Desktop {
         let names = choices.iter().map(|v| v.0.clone()).collect::<Vec<_>>();
         // Hold exactly the menu's original IDs while a nested message loop
         // is open. A browser can close or reorder its sessions meanwhile.
-        let sessions = self
+        let (sessions, pin) = self
             .worker
             .as_ref()
-            .map(MediaWorker::sessions)
+            .map(MediaWorker::menu_sessions)
             .unwrap_or_default();
         let labels: Vec<_> = sessions
             .iter()
@@ -392,9 +392,20 @@ impl Desktop {
                 )
             })
             .collect();
+        let current = self.profiles.overlay().unwrap_or(&settings);
+        let previewing = self.preview.is_some() && !self.preview_paused;
+        let status = crate::tray::status(
+            current,
+            &self.playback,
+            self.profiles.name(),
+            previewing,
+            &sessions,
+            pin,
+            Instant::now(),
+        );
         let id = shell::menu(
             self.shell.hwnd,
-            self.profiles.overlay().unwrap_or(&settings),
+            current,
             self.shell.visible(),
             self.hotkey,
             &names,
@@ -404,7 +415,9 @@ impl Desktop {
                 has_rules: !self.store.game_rules.is_empty(),
                 active: self.profiles.name(),
                 editing: self.preview.is_some(),
-                previewing: self.preview.is_some() && !self.preview_paused,
+                previewing,
+                status: &status,
+                pinned: pin.is_some(),
             },
         );
         match id {

@@ -4,6 +4,16 @@ use super::media::Snapshot;
 use music_overlay::config::Settings;
 use std::time::{Duration, Instant};
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Visibility {
+    Shown,
+    Muted,
+    NoMedia,
+    Paused,
+    Waiting,
+    Expired,
+}
+
 #[derive(Default)]
 pub struct Playback {
     pub track: Snapshot,
@@ -62,16 +72,30 @@ impl Playback {
         }
     }
     pub fn visible(&self, s: &Settings, now: Instant) -> bool {
-        if self.muted || (s.hide_idle && !self.track.playing) {
-            return false;
+        self.visibility(s, now) == Visibility::Shown
+    }
+    pub fn visibility(&self, s: &Settings, now: Instant) -> Visibility {
+        if self.muted {
+            return Visibility::Muted;
+        }
+        if !has_media(&self.track)
+            && (s.display != "always" || (s.hide_idle && !self.track.playing))
+        {
+            return Visibility::NoMedia;
+        }
+        if s.hide_idle && !self.track.playing {
+            return Visibility::Paused;
         }
         if s.display == "always" {
-            return true;
+            return Visibility::Shown;
         }
-        has_media(&self.track)
-            && self.profile_reveal.or(self.reveal).is_some_and(|t| {
-                now.saturating_duration_since(t) < Duration::from_secs(s.seconds.into())
-            })
+        match self.profile_reveal.or(self.reveal) {
+            None => Visibility::Waiting,
+            Some(t) if now.saturating_duration_since(t) < Duration::from_secs(s.seconds.into()) => {
+                Visibility::Shown
+            }
+            Some(_) => Visibility::Expired,
+        }
     }
     pub fn toggle(&mut self, s: &Settings, now: Instant) {
         self.set_visible(!self.visible(s, now), now);

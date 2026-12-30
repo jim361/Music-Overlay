@@ -306,6 +306,8 @@ pub struct MenuState<'a> {
     pub active: Option<&'a str>,
     pub editing: bool,
     pub previewing: bool,
+    pub status: &'a [String],
+    pub pinned: bool,
 }
 
 impl MenuState<'_> {
@@ -347,6 +349,15 @@ pub fn menu(
         let line = || {
             AppendMenuW(menu, MF_SEPARATOR, 0, null());
         };
+        for label in game.status {
+            AppendMenuW(
+                menu,
+                MF_STRING | MF_GRAYED,
+                0,
+                wide(&label.replace('&', "&&")).as_ptr(),
+            );
+        }
+        line();
         // TrackPopupMenu may stay open beyond the auto-hide deadline.
         let (command, label) = if visible {
             (CMD_HIDE, tr("숨기기", "Hide"))
@@ -402,7 +413,7 @@ pub fn menu(
             pins,
             CMD_UNPIN,
             tr("고정 해제", "Follow source"),
-            !sessions.iter().any(|(_, pin)| *pin),
+            !game.pinned,
         );
         AppendMenuW(pins, MF_SEPARATOR, 0, null());
         if sessions.is_empty() {
@@ -482,6 +493,8 @@ mod tests {
             active: None,
             editing: true,
             previewing: true,
+            status: &[],
+            pinned: false,
         };
         for command in [
             CMD_GAME_AUTO,
