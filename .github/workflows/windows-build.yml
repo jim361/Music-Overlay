@@ -29,6 +29,8 @@ jobs:
       - name: Test native app
         working-directory: native
         run: cargo test --locked --all-targets -- --test-threads=1
+      - name: Check observation summaries
+        run: python -B -m unittest discover -s scripts -p "test_summarize_overlay.py" -v
       - name: Build and smoke-test the executable
         shell: pwsh
         run: |

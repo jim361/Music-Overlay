@@ -2,32 +2,39 @@
 param(
     [ValidateRange(5, 86400)][int]$Seconds = 14400,
     [ValidateRange(1, 300)][int]$Interval = 30,
-    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$ExpectedVersion
+    [ValidatePattern('^\d+\.\d+\.\d+$')][string]$ExpectedVersion,
+    [string]$ExpectedExe,
+    [switch]$Summarize
 )
 $ErrorActionPreference = 'Stop'
 $apps = @(Get-Process -Name 'MusicSkinOverlay' -ErrorAction SilentlyContinue)
 if ($apps.Count -ne 1) { throw 'Start exactly one MusicSkinOverlay.exe before measuring.' }
 $app = $apps[0]
-if (!$ExpectedVersion) {
-    $manifest = Join-Path $PSScriptRoot '..\native\Cargo.toml'
-    $ExpectedVersion = (Select-String -LiteralPath $manifest -Pattern '^version\s*=\s*"([^"]+)"' |
-        Select-Object -First 1).Matches[0].Groups[1].Value
-}
-$actual = $app.MainModule.FileVersionInfo.ProductVersion
-if (!$ExpectedVersion -or $actual -ne $ExpectedVersion) {
-    throw "Expected MusicSkinOverlay.exe v$ExpectedVersion, got v$actual."
-}
-$dir = Join-Path $PSScriptRoot '..\probe-output'
-New-Item -ItemType Directory -Path $dir -Force | Out-Null
-$file = Join-Path $dir ("overlay-v$actual-{0:yyyyMMdd-HHmmss-fff}.csv" -f (Get-Date))
-$csvOptions = @{}
-if ($PSVersionTable.PSVersion.Major -lt 6) { $csvOptions.NoTypeInformation = $true }
-Write-Host "Observing an existing process. Ctrl+C stops logging only. File: $file"
-$watch = [Diagnostics.Stopwatch]::StartNew()
-$lastTime = $null
-$lastCpu = 0
-$next = 0
 try {
+    if (!$ExpectedVersion) {
+        $manifest = Join-Path $PSScriptRoot '..\native\Cargo.toml'
+        $ExpectedVersion = (Select-String -LiteralPath $manifest -Pattern '^version\s*=\s*"([^"]+)"' |
+            Select-Object -First 1).Matches[0].Groups[1].Value
+    }
+    $actual = $app.MainModule.FileVersionInfo.ProductVersion
+    if (!$ExpectedVersion -or $actual -ne $ExpectedVersion) {
+        throw "Expected MusicSkinOverlay.exe v$ExpectedVersion, got v$actual."
+    }
+    # Several development builds can share a product version. Never record a path.
+    $hash = (Get-FileHash -LiteralPath $app.MainModule.FileName -Algorithm SHA256).Hash
+    if ($ExpectedExe -and $hash -ne (Get-FileHash -LiteralPath $ExpectedExe -Algorithm SHA256).Hash) {
+        throw 'The running overlay differs from the requested build. No log started.'
+    }
+    $dir = Join-Path $PSScriptRoot '..\probe-output'
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $file = Join-Path $dir ("overlay-v$actual-$($hash.Substring(0,12))-{0:yyyyMMdd-HHmmss-fff}.csv" -f (Get-Date))
+    $csvOptions = @{}
+    if ($PSVersionTable.PSVersion.Major -lt 6) { $csvOptions.NoTypeInformation = $true }
+    Write-Host "Observing an existing process. Ctrl+C stops logging only. File: $file"
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $lastTime = $null
+    $lastCpu = 0
+    $next = 0
     while ($true) {
         $delay = [int][math]::Ceiling(1000 * ($next - $watch.Elapsed.TotalSeconds))
         if ($delay -gt 0 -and $app.WaitForExit($delay)) { throw 'Overlay closed. Partial CSV saved.' }
@@ -54,3 +61,7 @@ try {
     $app.Dispose()
 }
 Write-Host 'Measurement complete. The overlay is still running.'
+if ($Summarize) {
+    & python -B (Join-Path $PSScriptRoot 'summarize_overlay.py') $file
+    if ($LASTEXITCODE -ne 0) { throw 'Summary failed. The original CSV is still available.' }
+}

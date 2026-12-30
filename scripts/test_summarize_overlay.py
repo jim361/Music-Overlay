@@ -42,6 +42,19 @@ class ObservationTests(unittest.TestCase):
     def test_missing_start(self):
         self.assertIn("Partial log", report("14370,20,3,110,0\n14400,20,3,110,0\n"))
 
+    def test_four_hours_with_only_two_readings_does_not_look_continuous(self):
+        result = report("0,20,3,110,\n14400,21,3,110,0\n")
+        self.assertIn("Uneven sampling", result)
+        self.assertIn("Gaps: 1 | longest: 0 to 14400 s", result)
+        self.assertNotIn("delta", result)
+
+    def test_reports_the_largest_gap_without_interpolating(self):
+        rows = [f"{t},20,3,110,0\n" for t in (0, 30, 60, 180, 210, 240, 600, 630, 660)]
+        result = report("".join(rows))
+        self.assertIn("Gaps: 2 | longest: 240 to 600 s", result)
+        self.assertIn("Samples: 9", result)
+        self.assertIn("Partial log", result)
+
     def test_malformed_logs(self):
         for rows in (
             "",

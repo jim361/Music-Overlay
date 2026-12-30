@@ -9,6 +9,7 @@ from statistics import median
 FIELDS = ("elapsed_s", "working_set_mib", "private_commit_mib", "handles", "cpu_one_core_pct")
 WINDOW = 5 * 60
 TARGET = 4 * 60 * 60
+MAX_INTERVAL = 300  # Largest interval supported by observe_overlay.ps1.
 
 
 def read_samples(stream):
@@ -47,10 +48,17 @@ def summarize(samples):
         f"Samples: {len(samples)} | elapsed: {start:.2f} to {end:.2f} s",
         f"Sampling interval: median {median(gaps):.2f} s | max {max(gaps):.2f} s",
     ]
-    if end < TARGET or start >= median(gaps):
+    interval = median(gaps)
+    if end < TARGET or start >= min(interval, MAX_INTERVAL):
         lines.append("Partial log: missing the start or the 4-hour mark.")
-    if max(gaps) > 1.5 * median(gaps):
+    # Two widely separated samples can have a deceptively regular interval.
+    limit = 1.5 * min(interval, MAX_INTERVAL)
+    breaks = [(a["elapsed_s"], b["elapsed_s"]) for a, b in zip(samples, samples[1:])
+              if b["elapsed_s"] - a["elapsed_s"] > limit]
+    if breaks:
         lines.append("Uneven sampling: check for sleep or missed observations.")
+        left, right = max(breaks, key=lambda bounds: bounds[1] - bounds[0])
+        lines.append(f"Gaps: {len(breaks)} | longest: {left:g} to {right:g} s")
     for key in FIELDS[1:]:
         values = [p[key] for p in samples if key in p]
         lines.append(f"{key}: median {median(values):g} | peak {max(values):g}")
