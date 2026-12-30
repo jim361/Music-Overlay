@@ -128,7 +128,37 @@ mod tests {
 
     #[test]
     fn desktop_snapshot_contains_only_plain_executable_names() {
-        let apps = RunningApps::snapshot().expect("enumerate desktop windows");
+        use std::ptr::{null, null_mut};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WS_POPUP,
+        };
+        use windows_sys::core::w;
+        // A new test desktop may have no top-level windows at all. Supply one
+        // hidden window and check that the picker excludes it.
+        let window = unsafe {
+            CreateWindowExW(
+                0,
+                w!("STATIC"),
+                w!("private title"),
+                WS_POPUP,
+                0,
+                0,
+                1,
+                1,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null(),
+            )
+        };
+        assert!(!window.is_null());
+        let hidden = visible_pid(window);
+        let apps = RunningApps::snapshot();
+        unsafe {
+            DestroyWindow(window);
+        }
+        assert_eq!(hidden, None);
+        let apps = apps.expect("enumerate desktop windows");
         for name in apps.names() {
             assert!(name.ends_with(".exe") && !name.contains(['\\', '/']));
         }
