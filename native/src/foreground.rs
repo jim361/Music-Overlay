@@ -1,5 +1,8 @@
 //! Read-only foreground executable detection and transient game rule selection.
 
+mod running;
+pub use running::RunningApps;
+
 use std::collections::BTreeMap;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Component, Path, Prefix};

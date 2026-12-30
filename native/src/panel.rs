@@ -119,6 +119,8 @@ pub(super) mod id {
     pub const GAME_LIST: i32 = 93;
     pub const MEDIA_NOTE: i32 = 94;
     pub const SHORTCUTS: i32 = 95;
+    pub const GAME_RUNNING: i32 = 96;
+    pub const GAME_NOTE: i32 = 97;
     pub const TOGGLE_MODIFIERS: i32 = 110;
     pub const TOGGLE_KEY: i32 = 111;
     pub const TOGGLE_CLEAR: i32 = 112;
@@ -1323,7 +1325,7 @@ impl Panel {
             }
             (IDCANCEL, BN_CLICKED) => self.defer_close(),
             (GENERAL..=GAMES | SHORTCUTS, BN_CLICKED) => ui.show_page(id),
-            (GAME_AUTO..=GAME_LIST, _) => self.game_command(id, code, d),
+            (GAME_AUTO..=GAME_LIST | GAME_RUNNING, _) => self.game_command(id, code, d),
             (TOGGLE_MODIFIERS..=PEEK_DEFAULT, _) => self.shortcut_command(id, code, d),
             (STICKY, BN_CLICKED) => d.rules.media.sticky = ui.checked(STICKY),
             (PRIORITY | EXCLUDED, EN_CHANGE) => {
@@ -1529,6 +1531,13 @@ thread_local! {
 
 fn find_panel(hwnd: HWND) -> Option<Rc<Panel>> {
     PANELS.with(|map| map.borrow().get(&hwnd).cloned())
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub(super) fn simulate_game_pick(hwnd: HWND, result: Result<Option<String>, Label>) {
+    let panel = find_panel(hwnd).unwrap();
+    panel.picked_game(&panel.draft.borrow_mut(), result);
 }
 
 /// Owned color and file pickers can take focus without leaving the app.

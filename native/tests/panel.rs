@@ -579,6 +579,36 @@ fn preview_fields_and_apply_in_order() {
 }
 
 #[test]
+fn running_app_selection_only_fills_the_editor_and_retains_existing_rules() {
+    let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = Store::default();
+    store.game_rules.insert("game.exe".into(), "Desktop".into());
+    let d = Dialog::open_store(&store, false);
+    d.click(GAMES);
+    assert_eq!(d.text(GAME_RUNNING), "실행 중인 앱…");
+    d.edit(GAME_EXE, "unsaved");
+    panel::simulate_game_pick(d.0, Ok(None));
+    assert_eq!(d.text(GAME_EXE), "unsaved");
+    panel::simulate_game_pick(d.0, Err(("종료", "Closed")));
+    assert_eq!(d.text(GAME_NOTE), "종료");
+    assert_eq!(d.text(GAME_EXE), "unsaved");
+    panel::simulate_game_pick(d.0, Ok(Some("game.exe".into())));
+    assert_eq!(d.text(GAME_MODE), "Desktop");
+    assert!(d.enabled(GAME_DELETE));
+    panel::simulate_game_pick(d.0, Ok(Some("new.exe".into())));
+    assert_eq!(d.text(GAME_EXE), "new.exe");
+    assert!(!d.enabled(GAME_DELETE));
+    d.quiet();
+    d.click(IDOK);
+    let Action::Apply(_, rules) = d.action() else {
+        panic!("apply")
+    };
+    assert_eq!(rules.game_rules, store.game_rules);
+    assert!(!rules.game_auto);
+    d.closed();
+}
+
+#[test]
 fn game_rules_edit_without_launching_and_keep_only_file_names() {
     let _guard = UI.lock().unwrap_or_else(|e| e.into_inner());
     let d = Dialog::open(Settings::default(), false);
@@ -622,6 +652,7 @@ fn game_rules_edit_without_launching_and_keep_only_file_names() {
     assert_eq!(d.preview().language, "en");
     d.click(GAMES);
     assert_eq!(d.text(GAMES), "Games");
+    assert_eq!(d.text(GAME_RUNNING), "Running apps…");
     d.click(IDOK);
     let Action::Apply(_, rules) = d.action() else {
         panic!("apply")

@@ -17,7 +17,7 @@
 - `GetForegroundWindow`와 `GetWindowThreadProcessId`로 전면 창의 PID를 얻는다. 같은 살아 있는 프로세스에는 기존 파일명을 재사용한다. 새 PID는 `OpenProcess`로 제한된 조회 및 동기화 권한만 얻어 `QueryFullProcessImageNameW`로 검사한다. 경로에서 파일명만 남기며, 프로세스 핸들은 교체하거나 상태를 비울 때 닫힌다. [프로세스 접근 권한](https://learn.microsoft.com/en-us/windows/win32/procthread/process-security-and-access-rights) · [이미지 이름 조회](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-queryfullprocessimagenamew)
 - 자체 창이 전면에 오면 직전 외부 프로세스가 살아 있는 동안 그 스냅샷을 유지한다. `WaitForSingleObject(handle, 0)`으로 종료를 확인하면 다음 상태를 선택하기 전에 종료된 프로세스를 버린다. [대기 시간 0의 동작](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject)
 - 규칙 없는 앱이 식별되면 해당 조회에서 기본 설정으로 복귀한다. 창 전환 중 PID나 이미지 이름을 한 번 확인하지 못하면 깜빡임을 줄이기 위해 이전 스냅샷을 유지한다. 두 번 연속 미확인이면 기본 설정으로 복귀하고 다음 조회에서도 감지를 계속한다.
-- 수집 범위는 전면 창의 PID와 실행 파일명으로 한정한다. 전체 경로는 이름 추출용 임시 버퍼에서만 사용한다.
+- 자동 전환 시에는 전면 창만 조회. [실행 중인 앱](STAGE-27.md)을 눌렀을 때만 별도로 최상위 창 목록을 조회. 전체 경로는 이름 추출용 임시 버퍼에서만 사용하며 창 제목은 읽지 않음
 
 ## 검증
 
